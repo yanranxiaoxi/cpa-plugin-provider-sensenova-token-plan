@@ -1,0 +1,65 @@
+workflow:
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+default:
+  tags: [linux, docker]
+
+variables:
+  PLUGIN: provider-sensenova-token-plan
+  ENTRY: .
+  VERSION_SYMBOL: main.version
+
+build:
+  stage: build
+  image: golang:1.26.12-bookworm
+  script:
+    - |
+      set -eu
+      export CGO_ENABLED=1
+      go test -mod=readonly ./...
+      # The linux/docker pool contains both amd64 and arm64 machines.
+      # Run tests natively before selecting the target C toolchain.
+      if [ "$(go env GOARCH)" != amd64 ]; then
+        apt-get update -qq
+        apt-get install -y --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross
+        export CC=x86_64-linux-gnu-gcc GOARCH=amd64
+      fi
+      version="0.0.0-nightly.${CI_PIPELINE_IID}.${CI_COMMIT_SHORT_SHA}"
+      if [ -n "${CI_COMMIT_TAG:-}" ]; then
+        version=${CI_COMMIT_TAG#v}
+        if [[ "$version" == 0.0.0-nightly.* ]] || ! printf '%s\n' "$version" | grep -Eq '^[0-9][0-9A-Za-z._-]{0,99}$'; then
+          version="0.0.0-tag.$(printf %s "$CI_COMMIT_TAG" | sha256sum | cut -c1-16)"
+        fi
+      fi
+      mkdir -p dist
+      printf '%s' "$version" > dist/version
+      go build -mod=readonly -trimpath -buildmode=c-shared -ldflags "-s -w -X $VERSION_SYMBOL=$version" -o "dist/$PLUGIN.so" "$ENTRY"
+  artifacts:
+    paths: [dist/version, dist/*.so]
+    expire_in: 1 day
+
+publish:
+  stage: deploy
+  resource_group: package-publish
+  image: python:3.12-bookworm
+  needs: [build]
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+  script:
+    - python3 ci/publish.py
+
+# Signal the registry to rebuild from the GitLab package registry.
+refresh-registry:
+  stage: .post
+  needs: [publish]
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+  trigger:
+    project: XiaoXi/cpa-plugins-registry
+    branch: main
+    strategy: depend

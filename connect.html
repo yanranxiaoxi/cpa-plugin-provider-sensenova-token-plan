@@ -1,0 +1,24 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>接入 SenseNova Token Plan</title>
+<style>body{font:16px/1.6 system-ui;color:#252939;background:#f4f5fa;margin:10vh auto;max-width:440px;padding:16px}main{padding:28px;background:white;border-radius:20px}h1{font-size:23px}p,small{color:#555e76;font-size:14px}input,button{width:100%;box-sizing:border-box;border:1px solid #d6d8e4;border-radius:9px;font:inherit;padding:9px;margin:6px 0 16px}button{background:#494ac4;color:white;cursor:pointer}output{overflow-wrap:anywhere}</style>
+<main><small>CPA / 添加认证文件</small><h1>SenseNova Token Plan</h1><p>这是 CPA 的密钥接入页，不是商汤登录页。只在可信的 CPA 地址上操作。请勿在这里输入商汤账号密码。</p>
+<form id="form" autocomplete="off"><label>CPA 管理密钥（仅本次请求使用）<input required type="password" id="admin" autocomplete="off"></label><label>Token Plan API Key<input required type="password" id="key" placeholder="sk-…" autocomplete="off"></label><button>验证模型并接入</button></form><output id="msg"></output><p>可选：使用本地同步助手在商汤官网登录，向 CPA 发送积分窗口数据。</p></main>
+<script>
+const state=location.hash.slice(1),form=document.querySelector('form'),msg=document.querySelector('output');
+history.replaceState(null,'',location.pathname);
+const base=location.pathname.split('/v0/resource/')[0]+'/v8/management/';
+const id='provider-sensenova-token-plan';
+if(!state||!isSecureContext){form.hidden=true;msg.textContent='请通过 HTTPS 或本机 CPA 重新发起接入。'}
+form.onsubmit=async e=>{e.preventDefault();form.querySelector('button').disabled=true;
+try{
+ const headers={'Authorization':'Bearer '+document.querySelector('#admin').value.trim(),'Content-Type':'application/json'};
+ const res=await fetch(base+'plugins',{headers,redirect:'error',cache:'no-store'});
+ if(!res.ok)throw Error('管理认证失败，请核对 CPA 管理密钥。');
+ const p=(await res.json()).plugins.find(x=>x.id===id&&x.effective_enabled);
+ if(!p)throw Error('插件未启用');
+ headers['X-CPA-Plugin-Generation']=String(p.runtime_generation);
+ if(p.artifact_sha256)headers['X-CPA-Plugin-SHA256']=p.artifact_sha256;
+ const r=await fetch(base+'plugin-routes/'+id+'/sensenova/connect',{method:'POST',headers,redirect:'error',body:JSON.stringify({state,key:document.querySelector('#key').value.trim()})});
+ const data=await r.json();if(!r.ok)throw Error(data.message||'接入失败');
+ form.reset();form.hidden=true;msg.textContent='校验成功，请返回 CPAMC 等待保存。额度同步 ID：'+data.message;
+}catch(err){msg.textContent=err.message;form.querySelector('button').disabled=false;}};
+</script></html>

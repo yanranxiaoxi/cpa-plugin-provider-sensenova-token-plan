@@ -1,0 +1,145 @@
+package main
+
+import (
+	"cmp"
+	"crypto/rand"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+)
+
+//go:embed connect.html
+var page []byte
+
+type credential struct {
+	Type          string `json:"type"`
+	OAuthProvider string `json:"oauth_provider"`
+	AuthKind      string `json:"auth_kind"`
+	Key           string `json:"api_key"`
+	Disabled      bool   `json:"disabled,omitempty"`
+	Proxy         string `json:"proxy_url,omitempty"`
+	Prefix        string `json:"prefix,omitempty"`
+}
+
+func parse(raw []byte) (credential, error) {
+	var k credential
+	if json.Unmarshal(raw, &k) != nil || k.Type != provider || strings.TrimSpace(k.Key) == "" || strings.ContainsAny(k.Key, "\r\n") {
+		return credential{}, errors.New("无效的 SenseNova 认证文件")
+	}
+	return k, nil
+}
+func (k credential) id() string {
+	sum := sha256.Sum256([]byte(k.Key))
+	return fmt.Sprintf("%s-%x", provider, sum[:10])
+}
+func (k credential) auth(raw []byte, name string) api.AuthData {
+	id := k.id()
+	return api.AuthData{ID: id, Provider: provider, FileName: cmp.Or(name, id+".json"), Label: "SenseNova · " + id[len(id)-6:], StorageJSON: raw, ProxyURL: k.Proxy, Prefix: k.Prefix, Disabled: k.Disabled, Attributes: map[string]string{"auth_provider": provider}, Metadata: object{"auth_kind": "oauth"}, NextRefreshAfter: time.Now().Add(24 * time.Hour)}
+}
+
+type login struct {
+	until time.Time
+	auth  *api.AuthData
+	busy  bool
+}
+
+func (s *service) start(raw []byte) (any, error) {
+	var r api.AuthLoginStartRequest
+	if json.Unmarshal(raw, &r) != nil || r.Provider != provider {
+		return nil, errors.New("invalid login")
+	}
+	origin := os.Getenv("SENSENOVA_CPA_ORIGIN")
+	if origin == "" {
+		u, err := url.Parse(r.BaseURL)
+		if err != nil || u.Hostname() != "127.0.0.1" {
+			return nil, errors.New("missing CPA origin")
+		}
+		origin = u.Scheme + "://" + u.Host
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost"))) {
+		return nil, errors.New("invalid CPA origin")
+	}
+	state := rand.Text()
+	d := &login{until: time.Now().Add(5 * time.Minute)}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, v := range s.pending {
+		if time.Now().After(v.until) {
+			delete(s.pending, key)
+		}
+	}
+	if len(s.pending) >= 64 {
+		return nil, errors.New("too many pending logins")
+	}
+	s.pending[state] = d
+	time.AfterFunc(time.Until(d.until), func() { s.mu.Lock(); defer s.mu.Unlock(); delete(s.pending, state) })
+	return api.AuthLoginStartResponse{Provider: provider, State: state, URL: strings.TrimRight(origin, "/") + "/v0/resource/plugins/" + pluginID + "/connect#" + state, ExpiresAt: d.until}, nil
+}
+func (s *service) poll(state string) (any, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.pending[state]
+	if d == nil || !time.Now().Before(d.until) {
+		return api.AuthLoginPollResponse{Status: api.AuthLoginStatusError, Message: "请重新发起接入"}, nil
+	}
+	if d.auth == nil {
+		return api.AuthLoginPollResponse{Status: api.AuthLoginStatusPending}, nil
+	}
+	delete(s.pending, state)
+	return api.AuthLoginPollResponse{Status: api.AuthLoginStatusSuccess, Auth: *d.auth}, nil
+}
+func result(status int, msg string) api.ManagementResponse {
+	b, _ := json.Marshal(object{"message": msg})
+	return api.ManagementResponse{StatusCode: status, Headers: http.Header{"Content-Type": {"application/json"}, "Cache-Control": {"no-store"}}, Body: b}
+}
+func (s *service) manage(c client, r api.ManagementRequest) (any, error) {
+	if r.Method == "GET" && strings.HasSuffix(r.Path, "/connect") {
+		return api.ManagementResponse{StatusCode: 200, Body: page, Headers: http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}, "Referrer-Policy": {"no-referrer"}, "Content-Security-Policy": {"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}}}, nil
+	}
+	if r.Method != "POST" || len(r.Body) > 65536 {
+		return result(400, "请求无效"), nil
+	}
+	if strings.HasSuffix(r.Path, "/sensenova/quota") {
+		return s.syncQuota(r.Body), nil
+	}
+	var in struct {
+		State string
+		Key   string
+	}
+	if !strings.HasSuffix(r.Path, "/sensenova/connect") || json.Unmarshal(r.Body, &in) != nil || len(in.Key) > 1024 || !strings.HasPrefix(in.Key, "sk-") || strings.ContainsAny(in.Key, "\r\n ") {
+		return result(400, "请检查 API Key"), nil
+	}
+	s.mu.Lock()
+	d := s.pending[in.State]
+	if d == nil || d.busy || d.auth != nil || !time.Now().Before(d.until) {
+		s.mu.Unlock()
+		return result(409, "接入已处理或超时"), nil
+	}
+	d.busy = true
+	s.mu.Unlock()
+	k := credential{Type: provider, AuthKind: "oauth", OAuthProvider: provider, Key: in.Key}
+	_, err := c.models(k)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d.busy = false
+	if err != nil {
+		return result(422, "无法读取 Token Plan 模型，请核对密钥和网络"), nil
+	}
+	if s.pending[in.State] != d || !time.Now().Before(d.until) {
+		return result(409, "接入超时"), nil
+	}
+	raw, _ := json.Marshal(k)
+	a := k.auth(raw, "")
+	d.auth = &a
+	return result(200, a.ID), nil
+}
