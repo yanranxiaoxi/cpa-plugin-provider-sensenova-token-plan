@@ -58,13 +58,13 @@ func (s *service) start(raw []byte) (any, error) {
 	if json.Unmarshal(raw, &r) != nil || r.Provider != provider {
 		return nil, errors.New("invalid login")
 	}
-	// A relative link resolves against the address the user opened CPAMC with. The
-	// origin is only needed when CPAMC is hosted on a different site than CPA.
-	origin := strings.TrimRight(os.Getenv("SENSENOVA_CPA_ORIGIN"), "/")
+	// A relative link opens on the address the user is viewing CPAMC with. CPA does
+	// not tell plugins that address, so CPAMC's copy button needs CPA_ORIGIN.
+	origin := strings.TrimRight(os.Getenv("CPA_ORIGIN"), "/")
 	if origin != "" {
 		u, err := url.Parse(origin)
-		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost"))) {
-			return nil, errors.New("invalid SENSENOVA_CPA_ORIGIN")
+		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
+			return nil, errors.New("invalid CPA_ORIGIN")
 		}
 		origin += "/"
 	}

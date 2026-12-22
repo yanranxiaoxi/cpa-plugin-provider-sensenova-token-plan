@@ -6,7 +6,7 @@
 <label>CPA 管理密钥<input required type="password" id="admin" autocomplete="off"></label>
 <label>Token Plan API Key<input required type="password" id="key" placeholder="sk-…" autocomplete="off"></label>
 <label><input type="checkbox" id="quota" style="width:auto;margin:0 6px 0 0">关联商汤控制台，查询积分</label>
-<section hidden id="extra"><p>确认账号与 Key 对应。账号和密码将经 HTTPS 或本机连接发给 CPA，再由插件向商汤授权。插件不保存密码，认证文件会保存可续期的控制台令牌，权限可能不限于查额度。</p>
+<section hidden id="extra"><p>确认账号与 Key 对应。账号和密码会先发给 CPA，再由插件向商汤授权。插件不保存密码，认证文件会保存可续期的控制台令牌，权限可能不限于查额度。</p>
 <label>商汤控制台用户名<input id="user" autocomplete="off"></label>
 <label>商汤控制台密码<input type="password" id="pass" autocomplete="off"></label></section>
 <button style="margin-top:18px">验证并接入</button></form><output id="msg" aria-live="polite"></output></main>
@@ -15,7 +15,8 @@ const state=location.hash.slice(1),form=document.querySelector('form'),msg=docum
 history.replaceState(null,'',location.pathname);
 const base=location.pathname.split('/v0/resource/')[0]+'/v8/management/';
 const id='provider-sensenova-token-plan';
-if(!state||!isSecureContext){form.hidden=true;msg.textContent='请通过 HTTPS 或本机 CPA 重新发起接入。'}
+if(!state){form.hidden=true;msg.textContent='链接已失效，请从 CPAMC 重新发起接入。'}
+else if(!isSecureContext)msg.textContent='当前是 HTTP 连接，密钥和密码会明文传输，请只在可信内网中使用。';
 const quota=document.querySelector('#quota'),extra=document.querySelector('#extra'),user=document.querySelector('#user'),pass=document.querySelector('#pass');
 quota.onchange=()=>{extra.hidden=!quota.checked;user.required=pass.required=quota.checked;if(!quota.checked){user.value=pass.value=''}};
 form.onsubmit=async e=>{e.preventDefault();form.querySelector('button').disabled=true;
