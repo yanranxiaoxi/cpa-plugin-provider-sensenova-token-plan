@@ -14,7 +14,7 @@ import (
 const fixture = `{"type":"sensenova-token-plan","api_key":"runtime-fixture"}`
 
 func TestLoginOnceAndCatalog(t *testing.T) {
-	t.Setenv("SENSENOVA_CPA_ORIGIN", "https://cpa.example.org")
+	t.Setenv("SENSENOVA_CPA_ORIGIN", "")
 	s := mock(t, func(r api.HTTPRequest) string {
 		if r.URL != gateway+"/models" || r.Headers.Get("Authorization") != "Bearer sk-fixture" {
 			t.Fatal("bad catalog request")
@@ -175,5 +175,16 @@ func TestOAuthEntryUsesFramelessLogo(t *testing.T) {
 	}](t, newService(nil), abi.MethodAuthIdentifier, object{})
 	if len(id.Entries) != 1 || !strings.HasPrefix(id.Entries[0].Logo, "data:image/png;base64,") || id.Entries[0].Logo == logoURL {
 		t.Fatal("OAuth entry must use its own frameless logo")
+	}
+}
+
+func TestLoginLinkOrigin(t *testing.T) {
+	path := "v0/resource/plugins/" + pluginID + "/connect#"
+	for origin, want := range map[string]string{"": path, "https://cpa.example.org/": "https://cpa.example.org/" + path} {
+		t.Setenv("SENSENOVA_CPA_ORIGIN", origin)
+		l := rpc[api.AuthLoginStartResponse](t, newService(nil), abi.MethodAuthLoginStart, api.AuthLoginStartRequest{Provider: provider})
+		if l.URL != want+l.State {
+			t.Fatal(l.URL)
+		}
 	}
 }

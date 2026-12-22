@@ -58,17 +58,15 @@ func (s *service) start(raw []byte) (any, error) {
 	if json.Unmarshal(raw, &r) != nil || r.Provider != provider {
 		return nil, errors.New("invalid login")
 	}
-	origin := os.Getenv("SENSENOVA_CPA_ORIGIN")
-	if origin == "" {
-		u, err := url.Parse(r.BaseURL)
-		if err != nil || u.Hostname() != "127.0.0.1" {
-			return nil, errors.New("missing CPA origin")
+	// A relative link resolves against the address the user opened CPAMC with. The
+	// origin is only needed when CPAMC is hosted on a different site than CPA.
+	origin := strings.TrimRight(os.Getenv("SENSENOVA_CPA_ORIGIN"), "/")
+	if origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost"))) {
+			return nil, errors.New("invalid SENSENOVA_CPA_ORIGIN")
 		}
-		origin = u.Scheme + "://" + u.Host
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost"))) {
-		return nil, errors.New("invalid CPA origin")
+		origin += "/"
 	}
 	state := rand.Text()
 	d := &login{until: time.Now().Add(5 * time.Minute)}
@@ -84,7 +82,7 @@ func (s *service) start(raw []byte) (any, error) {
 	}
 	s.pending[state] = d
 	time.AfterFunc(time.Until(d.until), func() { s.mu.Lock(); defer s.mu.Unlock(); delete(s.pending, state) })
-	return api.AuthLoginStartResponse{Provider: provider, State: state, URL: strings.TrimRight(origin, "/") + "/v0/resource/plugins/" + pluginID + "/connect#" + state, ExpiresAt: d.until}, nil
+	return api.AuthLoginStartResponse{Provider: provider, State: state, URL: origin + "v0/resource/plugins/" + pluginID + "/connect#" + state, ExpiresAt: d.until}, nil
 }
 func (s *service) poll(state string) (any, error) {
 	s.mu.Lock()
