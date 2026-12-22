@@ -1,6 +1,6 @@
 # SenseNova Token Plan Provider
 
-适用于商汤日日新中国站的 CPA v8 原生插件，本地预览版。插件 ID `provider-sensenova-token-plan`，账号类型 `sensenova-token-plan`。非商汤官方产品。
+适用于商汤日日新中国站的 CPA v8 原生插件，Nightly 预览版。插件 ID `provider-sensenova-token-plan`，账号类型 `sensenova-token-plan`。非商汤官方产品。
 
 ## 接入模型
 
@@ -36,4 +36,4 @@ mkdir -p dist
 CGO_ENABLED=1 go build -mod=readonly -trimpath -buildmode=c-shared -ldflags '-s -w -X main.version=0.2.0-dev' -o dist/provider-sensenova-token-plan.so .
 ```
 
-使用 Go 1.26.12、C 编译器。MIT 代码；保留 LICENSE 和 NOTICE。图标来自商汤网站，仅用于标识服务。原生桥接与执行器沿用 XiaoXi 的 OpenDesign Go 插件。仓库路径预设为 `XiaoXi/cpa-plugin-provider-sensenova-token-plan`，上线前核对项目路径、注册表项目号及权限。预置 GitLab CI：main Nightly 只保留最近成功版本，标签发正式包及 Release，发布后触发统一注册表；本地阶段未运行远端流水线。
+使用 Go 1.26.12、C 编译器。MIT 代码；保留 LICENSE 和 NOTICE。图标来自商汤网站，仅用于标识服务。原生桥接与执行器沿用 XiaoXi 的 OpenDesign Go 插件。GitLab CI 在 main 推送时构建 Nightly，只保留最近成功版本；打标签发布正式包及 Release。发布后触发统一注册表更新。测试版源：`https://cpa.registry.soraharu.com/nightly/registry.json`，正式版源：`https://cpa.registry.soraharu.com/registry.json`。
