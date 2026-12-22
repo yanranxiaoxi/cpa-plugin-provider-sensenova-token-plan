@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+	"time"
 
 	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -34,16 +35,18 @@ var (
 type object = map[string]any
 type hostFunc func(string, []byte) ([]byte, error)
 type service struct {
-	host      hostFunc
-	mu        sync.Mutex
-	pending   map[string]*login
-	snapshots map[string]snapshot
+	host        hostFunc
+	mu          sync.Mutex
+	pending     map[string]*login
+	console     console
+	quotaMu     sync.Mutex
+	lastAttempt time.Time
 }
 
 func newService(host hostFunc) *service {
-	return &service{host: host, pending: make(map[string]*login), snapshots: make(map[string]snapshot)}
+	return &service{host: host, pending: make(map[string]*login)}
 }
-func (s *service) Close() { s.mu.Lock(); defer s.mu.Unlock(); clear(s.pending); clear(s.snapshots) }
+func (s *service) Close() { s.mu.Lock(); defer s.mu.Unlock(); clear(s.pending) }
 
 func (s *service) Call(method string, raw []byte) []byte {
 	result, err := s.dispatch(method, raw)
@@ -85,7 +88,7 @@ func (s *service) dispatch(method string, raw []byte) (any, error) {
 	case abi.MethodAuthIdentifier, abi.MethodExecutorIdentifier, abi.MethodQuotaIdentifier:
 		return object{"identifier": provider, "identifiers": []string{provider}, "credential_providers": []string{provider}, "entries": []api.AuthProviderEntry{{Identifier: provider, Name: "SenseNova Token Plan", Logo: oauthLogoURL}}}, nil
 	case abi.MethodManagementRegister:
-		return object{"resources": []api.ResourceRoute{{Path: "connect"}}, "routes": []api.ManagementRoute{{Method: "POST", Path: "sensenova/connect"}, {Method: "POST", Path: "sensenova/quota"}}}, nil
+		return object{"resources": []api.ResourceRoute{{Path: "connect"}}, "routes": []api.ManagementRoute{{Method: "POST", Path: "sensenova/connect"}}}, nil
 	case abi.MethodManagementHandle:
 		var r api.ManagementRequest
 		if err := json.Unmarshal(raw, &r); err != nil {
@@ -153,7 +156,7 @@ func (s *service) dispatch(method string, raw []byte) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return s.quota(k)
+		return s.quota(c, k, r.AuthIndex)
 	case abi.MethodExecutorExecute, abi.MethodExecutorExecuteStream:
 		var r api.ExecutorRequest
 		if err := json.Unmarshal(raw, &r); err != nil {

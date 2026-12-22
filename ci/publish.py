@@ -37,7 +37,7 @@ def api(url, *args, optional=False):
 
 archive = Path(f'dist/{plugin}_{version}_linux_amd64.zip')
 with ZipFile(archive, 'w') as z:
-    for path in (Path(f'dist/{plugin}.so'), Path('LICENSE'), Path('NOTICE'), Path('README.md'), Path('quota-sync.cjs')):
+    for path in (Path(f'dist/{plugin}.so'), Path('LICENSE'), Path('NOTICE'), Path('README.md')):
         if path.is_file():
             z.writestr(ZipInfo(path.name), path.read_bytes(), compress_type=ZIP_DEFLATED)
 

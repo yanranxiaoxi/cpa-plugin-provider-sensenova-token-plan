@@ -22,6 +22,7 @@ var page []byte
 
 type credential struct {
 	Type          string `json:"type"`
+	Console       *grant `json:"quota_auth,omitempty"`
 	OAuthProvider string `json:"oauth_provider"`
 	AuthKind      string `json:"auth_kind"`
 	Key           string `json:"api_key"`
@@ -109,12 +110,11 @@ func (s *service) manage(c client, r api.ManagementRequest) (any, error) {
 	if r.Method != "POST" || len(r.Body) > 65536 {
 		return result(400, "请求无效"), nil
 	}
-	if strings.HasSuffix(r.Path, "/sensenova/quota") {
-		return s.syncQuota(r.Body), nil
-	}
 	var in struct {
-		State string
-		Key   string
+		State    string
+		Key      string
+		Username string
+		Password string
 	}
 	if !strings.HasSuffix(r.Path, "/sensenova/connect") || json.Unmarshal(r.Body, &in) != nil || len(in.Key) > 1024 || !strings.HasPrefix(in.Key, "sk-") || strings.ContainsAny(in.Key, "\r\n ") {
 		return result(400, "请检查 API Key"), nil
@@ -125,10 +125,36 @@ func (s *service) manage(c client, r api.ManagementRequest) (any, error) {
 		s.mu.Unlock()
 		return result(409, "接入已处理或超时"), nil
 	}
+	in.Username = strings.TrimSpace(in.Username)
+	if (in.Username == "") != (in.Password == "") || len(in.Username) > 256 || len(in.Password) > 1024 {
+		s.mu.Unlock()
+		return result(400, "控制台账号和密码须一起填写"), nil
+	}
+	if in.Username != "" {
+		if time.Since(s.lastAttempt) < time.Minute {
+			s.mu.Unlock()
+			return result(429, "请至少间隔一分钟再登录控制台"), nil
+		}
+		s.lastAttempt = time.Now()
+	}
 	d.busy = true
 	s.mu.Unlock()
 	k := credential{Type: provider, AuthKind: "oauth", OAuthProvider: provider, Key: in.Key}
 	_, err := c.models(k)
+	if err == nil && in.Username != "" {
+		g, loginErr := s.console.login(in.Username, in.Password)
+		in.Password = ""
+		if loginErr == nil {
+			_, loginErr = s.console.readQuota(g)
+		}
+		if loginErr != nil {
+			s.mu.Lock()
+			delete(s.pending, in.State)
+			s.mu.Unlock()
+			return result(422, loginErr.Error()), nil
+		}
+		k.Console = g
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d.busy = false

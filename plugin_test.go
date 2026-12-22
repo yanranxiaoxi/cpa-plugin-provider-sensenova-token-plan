@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -46,17 +45,14 @@ func TestLoginOnceAndCatalog(t *testing.T) {
 	}
 }
 
-func TestQuotaIsolationAndExpiry(t *testing.T) {
+func TestQuotaWindows(t *testing.T) {
 	s := newService(nil)
 	k, _ := parse([]byte(fixture))
-	if _, err := s.quota(k); err == nil {
+	if _, err := s.quota(client{}, k, ""); err == nil {
 		t.Fatal("fabricated quota")
 	}
 	raw := []byte(`{"id":"` + k.id() + `","pools":[{"pool_type":"default","window_5h":{"limit":120000,"remaining":120000,"reset_at":1797891095},"window_7d":{"limit":"1200000","remaining":"0"}},{"pool_type":"dedicated","window_5h":{"limit":20,"remaining":10},"window_7d":{"limit":200,"remaining":150}}]}`)
-	if s.syncQuota(raw).StatusCode != 200 {
-		t.Fatal("sync")
-	}
-	q, err := s.quota(k)
+	q, err := parseQuota(raw)
 	if err != nil || len(q.Groups) != 2 {
 		t.Fatal("missing groups")
 	}
@@ -67,13 +63,6 @@ func TestQuotaIsolationAndExpiry(t *testing.T) {
 	}
 	if q.Groups[0].Buckets[1].RemainingFraction != 0 || q.Groups[1].Buckets[1].RemainingFraction != 0.75 || q.Groups[0].Buckets[0].ResetTime != "2026-12-21T22:11:35Z" {
 		t.Fatal("bad fraction or reset")
-	}
-	if _, err := s.quota(credential{Key: "other"}); err == nil {
-		t.Fatal("cross-account quota")
-	}
-	s.snapshots[k.id()] = snapshot{at: time.Now().Add(-11 * time.Minute)}
-	if _, err := s.quota(k); err == nil {
-		t.Fatal("stale quota")
 	}
 }
 

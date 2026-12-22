@@ -1,13 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"math"
-	"strings"
 	"time"
 )
 
@@ -68,10 +68,6 @@ type pool struct {
 	Short window `json:"window_5h"`
 	Week  window `json:"window_7d"`
 }
-type snapshot struct {
-	at     time.Time
-	groups []api.QuotaGroup
-}
 
 func (w window) bucket(period, label string) (api.QuotaBucket, bool) {
 	n, e := w.Remaining.Float64()
@@ -85,15 +81,36 @@ func (w window) bucket(period, label string) (api.QuotaBucket, bool) {
 	}
 	return b, true
 }
-func (s *service) syncQuota(body []byte) api.ManagementResponse {
+func (c console) readQuota(g *grant) (api.QuotaFetchResponse, error) {
+	var out api.QuotaFetchResponse
+	code, _, body, err := request(context.Background(), c.client(), poolURL, "", nil, g.Access)
+	if err != nil {
+		return out, err
+	}
+	if code == 401 {
+		return out, errUnauthorized
+	}
+	if code != 200 {
+		return out, fmt.Errorf("商汤积分查询 HTTP %d", code)
+	}
+	return parseQuota(body)
+}
+func parseQuota(body []byte) (api.QuotaFetchResponse, error) {
+	var out api.QuotaFetchResponse
 	var in struct {
-		ID    string
+		Plan struct {
+			Name string
+			Type string
+		}
 		Pools []pool
 	}
-	if json.Unmarshal(body, &in) != nil || !strings.HasPrefix(in.ID, provider+"-") || len(in.ID) != len(provider)+21 || len(in.Pools) > 16 {
-		return result(400, "额度数据无效")
+	if json.Unmarshal(body, &in) != nil || len(in.Pools) > 16 {
+		return out, errors.New("商汤积分响应格式异常")
 	}
-	snap := snapshot{at: time.Now()}
+	if in.Plan.Name == "" {
+		in.Plan.Name = "Token Plan"
+	}
+	out.Subscription = &api.QuotaSubscription{Plan: in.Plan.Name, TierName: in.Plan.Name, TierID: in.Plan.Type}
 	for _, p := range in.Pools {
 		name := map[string]string{"default": "通用积分", "dedicated": "Flash-Lite 专属积分"}[p.Type]
 		if name == "" {
@@ -107,28 +124,58 @@ func (s *service) syncQuota(body []byte) api.ManagementResponse {
 			g.Buckets = append(g.Buckets, b)
 		}
 		if len(g.Buckets) > 0 {
-			snap.groups = append(snap.groups, g)
+			out.Groups = append(out.Groups, g)
 		}
 	}
-	if len(snap.groups) == 0 {
-		return result(422, "未收到可用积分窗口")
+
+	if len(out.Groups) == 0 {
+		return out, errors.New("商汤未返回可用的积分窗口")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, old := range s.snapshots {
-		if time.Since(old.at) > 10*time.Minute {
-			delete(s.snapshots, id)
-		}
-	}
-	s.snapshots[in.ID] = snap
-	return result(200, "已同步")
+	return out, nil
 }
-func (s *service) quota(k credential) (api.QuotaFetchResponse, error) {
-	s.mu.Lock()
-	snap, ok := s.snapshots[k.id()]
-	s.mu.Unlock()
-	if !ok || time.Since(snap.at) > 10*time.Minute {
-		return api.QuotaFetchResponse{}, errors.New("额度未同步或已过期，请运行本地同步助手；模型调用不受影响")
+
+// Only the quota path rotates console credentials. A rejected grant must not
+// disable inference or cause CPA to evict a perfectly valid API key.
+func (s *service) quota(c client, k credential, index string) (api.QuotaFetchResponse, error) {
+	var empty api.QuotaFetchResponse
+	if k.Console == nil {
+		return empty, errors.New("未关联商汤控制台，请重新接入并勾选额度查询")
 	}
-	return api.QuotaFetchResponse{Subscription: &api.QuotaSubscription{Plan: "Token Plan · 同步于 " + snap.at.UTC().Format("15:04:05 UTC")}, Groups: snap.groups}, nil
+	if k.Disabled {
+		return empty, errors.New("凭据已禁用")
+	}
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
+	if k.Console.Expires > time.Now().Unix()+120 {
+		q, err := s.console.readQuota(k.Console)
+		if !errors.Is(err, errUnauthorized) {
+			return q, err
+		}
+	}
+	// Read the latest file under the lock so parallel checks never reuse a rotated token.
+	var current api.HostAuthGetResponse
+	if index == "" || c.call(abi.MethodHostAuthGet, object{"auth_index": index}, &current) != nil {
+		return empty, errors.New("无法读取最新认证文件，未执行续期")
+	}
+	latest, err := parse(current.JSON)
+	if err != nil || latest.Key != k.Key || latest.Disabled || latest.Console == nil {
+		return empty, errReauth
+	}
+	if latest.Console.Access != k.Console.Access && latest.Console.Expires > time.Now().Unix()+120 {
+		return s.console.readQuota(latest.Console)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(current.JSON, &fields) != nil || current.Name == "" {
+		return empty, errReauth
+	}
+	next, err := s.console.renew(latest.Console)
+	if err != nil {
+		return empty, err
+	}
+	fields["quota_auth"], _ = json.Marshal(next)
+	raw, _ := json.Marshal(fields)
+	if c.call(abi.MethodHostAuthSave, object{"name": current.Name, "json": json.RawMessage(raw)}, nil) != nil {
+		return empty, errors.New("商汤授权续期未能保存，请重新接入")
+	}
+	return s.console.readQuota(next)
 }

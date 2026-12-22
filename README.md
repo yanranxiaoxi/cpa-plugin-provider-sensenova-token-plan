@@ -14,22 +14,17 @@ plugins:
       enabled: true
 ```
 
-2. 从 CPAMC 的 OAuth 登录 → SenseNova Token Plan 发起接入。这里复用 CPA 登录入口，**不是第三方 OAuth**。在本人可信的 CPA 站点输入 CPA 管理密钥和已有的 [Token Plan API Key](https://platform.sensenova.cn/console/keys)。表单在五分钟内有效，仅验证目录，不调用推理。记录成功提示中的同步 ID，回管理页等待认证文件落盘。同步 ID 也是文件名去掉 `.json`。不要上传认证文件、分享登录链接或公开管理密钥。
+2. 从 CPAMC 的 OAuth 登录 → SenseNova Token Plan 发起接入。这里复用 CPA 登录入口，**不是第三方 OAuth**。在本人可信的 CPA 站点输入 CPA 管理密钥和已有的 [Token Plan API Key](https://platform.sensenova.cn/console/keys)。表单在五分钟内有效，仅验证目录，不调用推理。如需额度，勾选「关联商汤控制台，查询积分」，填写对应账号和密码后提交。回管理页等待轮询成功并保存认证文件。不要上传认证文件、分享登录链接或公开管理密钥。
 3. 在认证文件中检查模型。动态读取官方 `/v1/models`，仅注册带 `tokenplan` 标记且支持文本输出的模型。流式和非流式走 Chat Completions，工具字段保留，别名与排除交 CPA。未实现图片生成；消息与 Responses 入口依赖 CPA 转换。官方服务决定实际权限和计费。CPA 保存 API Key；换 Key 会创建新的凭据，旧记录需要手动停用。
 
-## 可选：同步积分
+## 可选：独立查询额度
 
-模型 Key 不能直接查控制台额度。请在有图形界面的可信电脑上运行随包提供的助手，不需要在 CPA 服务器上安装浏览器。使用 Node.js 22+、npm、Bash；在只存放这套助手的目录执行：
+插件直接连接商汤中国站控制台和 SenseCore IAM，不再需要 Node.js、Playwright、浏览器常驻或额外服务。仅填写 API Key 时可以调用模型，但不能查看控制台积分。旧预览版用户如需额度，请重新发起接入并勾选控制台选项。
 
-```bash
-npm install --no-save playwright@1.66.1
-npx playwright install chromium
-read -rsp 'CPA 管理密钥: ' CPA_MANAGEMENT_KEY; echo
-CPA_MANAGEMENT_KEY="$CPA_MANAGEMENT_KEY" node quota-sync.cjs https://你的CPA域名 sensenova-token-plan-替换为实际ID后缀
-unset CPA_MANAGEMENT_KEY
-```
-
-在弹出的商汤官方页面登录。**请自行核对商汤账号与 API Key 属于同一账号**，推理目录无法证明归属。助手仅将两个积分池的数值和重置时间发送给指定 CPA，不读取或导出浏览器 Cookie、授权码、令牌或账号密码。它使用临时浏览器，登录后保持在控制台首页，每 3 分钟刷新一次。商汤登录过期时需在网页重新登录。点击 CPAMC「刷新额度」读取最近一次快照，不会主动驱动电脑浏览器。关闭浏览器停止同步，10 分钟后不再返回旧快照；CPA 重启后也需要重新同步。重启后若电脑助手仍运行，下一次同步可恢复数据。
+- **信任边界**：这是非官方控制台接入，不是第三方注册 OAuth 客户端。只在本人管理的 CPA 上使用，并确认符合平台授权及使用条款。CPA 服务器会收到本次输入的密码，由插件使用商汤公钥加密后向 IAM 提交一次；不保存密码，不做密码重试。必须使用 HTTPS 或本机环回，关闭反代和应用层请求正文记录，切勿把管理页面放在不可信服务器上。
+- **持久化**：CPA 认证文件保存推理密钥及 `quota_auth` 下的访问令牌、刷新令牌和过期时间，控制台令牌权限可能大于查额度。本插件仅查询积分，不管理 API Key。限制认证目录访问和备份权限，禁止公开或提交凭据。自行核对 Key 和账号归属，插件无法通过模型目录证明两者一致。
+- **按需刷新**：进入额度管理或手动刷新时直接请求控制台。访问令牌剩余不足两分钟或收到 401 时尝试续期一次，成功后经 CPA 保存新授权。插件不持续轮询。刷新授权被撤销、平台要求验证码或接口变化时请重新接入，不会自动重试密码。密码提交限每实例每分钟一次。控制台网络使用 Go 默认代理环境，不跟随单个 API Key 的推理代理。
+- **验证范围**：官方 CPA v8.1.29 上完成实际账号登录、模型目录、双积分池读取，修改临时认证文件的本地到期时间后，重启触发实际续期并再次重启验证。未等待自然到期，未调用真实推理。
 
 通用积分与 Flash-Lite 专属积分各有 `5h`、`weekly` 两个窗口。额度按账号共享，不可把多把 Key 的余额相加。插件按原始时间戳显示，不合并积分池，不推算额度上限。管理面板时间轴可能每个视图只选择一条，详情接口应包含两组。额度不可用不会中断推理。控制台的页面结构和接口可能发生变化。
 
@@ -38,7 +33,7 @@ unset CPA_MANAGEMENT_KEY
 ```sh
 go test -mod=readonly ./...
 mkdir -p dist
-CGO_ENABLED=1 go build -mod=readonly -trimpath -buildmode=c-shared -ldflags '-s -w -X main.version=0.1.0-dev' -o dist/provider-sensenova-token-plan.so .
+CGO_ENABLED=1 go build -mod=readonly -trimpath -buildmode=c-shared -ldflags '-s -w -X main.version=0.2.0-dev' -o dist/provider-sensenova-token-plan.so .
 ```
 
 使用 Go 1.26.12、C 编译器。MIT 代码；保留 LICENSE 和 NOTICE。图标来自商汤网站，仅用于标识服务。原生桥接与执行器沿用 XiaoXi 的 OpenDesign Go 插件。仓库路径预设为 `XiaoXi/cpa-plugin-provider-sensenova-token-plan`，上线前核对项目路径、注册表项目号及权限。预置 GitLab CI：main Nightly 只保留最近成功版本，标签发正式包及 Release，发布后触发统一注册表；本地阶段未运行远端流水线。
