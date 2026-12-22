@@ -4,7 +4,7 @@
 
 ## 接入模型
 
-1. 将 `provider-sensenova-token-plan.so` 放入支持动态插件的 CPA 的 `plugins/linux/amd64/`。在 CPA 合并下列配置并启动。远端部署请在启动 CPA 前设置环境变量 `SENSENOVA_CPA_ORIGIN=https://你的CPA域名`，反代需转发 `/v0/resource/plugins/` 和 `/v8/management/`。默认链接指向 CPA 所在机器的 127.0.0.1，远程浏览器无法直接使用。不要将插件页部署在不可信的公共代理下。
+1. 将 `provider-sensenova-token-plan.so` 放入支持动态插件的 CPA 的 `plugins/<系统>/<架构>/`，例如 `plugins/linux/amd64/`（macOS 为 `.dylib`，Windows 为 `.dll`）。在 CPA 合并下列配置并启动。远端部署请在启动 CPA 前设置环境变量 `SENSENOVA_CPA_ORIGIN=https://你的CPA域名`，反代需转发 `/v0/resource/plugins/` 和 `/v8/management/`。默认链接指向 CPA 所在机器的 127.0.0.1，远程浏览器无法直接使用。不要将插件页部署在不可信的公共代理下。
 
 ```yaml
 plugins:
@@ -29,6 +29,8 @@ plugins:
 通用积分与 Flash-Lite 专属积分各有 `5h`、`weekly` 两个窗口。额度按账号共享，不可把多把 Key 的余额相加。插件按原始时间戳显示，不合并积分池，不推算额度上限。管理面板时间轴可能每个视图只选择一条，详情接口应包含两组。额度不可用不会中断推理。控制台的页面结构和接口可能发生变化。
 
 ## 构建与发布
+
+正式版提供 Linux、macOS（12 及以上）和 Windows 的 amd64 与 arm64 安装包，Nightly 只提供 Linux amd64。Linux 包需要 glibc 2.17 及以上，不支持 Alpine 等 musl 系统。
 
 ```sh
 go test -mod=readonly ./...

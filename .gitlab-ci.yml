@@ -16,29 +16,10 @@ build:
   stage: build
   image: golang:1.26.12-bookworm
   script:
-    - |
-      set -eu
-      export CGO_ENABLED=1
-      go test -mod=readonly ./...
-      # The linux/docker pool contains both amd64 and arm64 machines.
-      # Run tests natively before selecting the target C toolchain.
-      if [ "$(go env GOARCH)" != amd64 ]; then
-        apt-get update -qq
-        apt-get install -y --no-install-recommends gcc-x86-64-linux-gnu libc6-dev-amd64-cross
-        export CC=x86_64-linux-gnu-gcc GOARCH=amd64
-      fi
-      version="0.0.0-nightly.${CI_PIPELINE_IID}.${CI_COMMIT_SHORT_SHA}"
-      if [ -n "${CI_COMMIT_TAG:-}" ]; then
-        version=${CI_COMMIT_TAG#v}
-        if [[ "$version" == 0.0.0-nightly.* ]] || ! printf '%s\n' "$version" | grep -Eq '^[0-9][0-9A-Za-z._-]{0,99}$'; then
-          version="0.0.0-tag.$(printf %s "$CI_COMMIT_TAG" | sha256sum | cut -c1-16)"
-        fi
-      fi
-      mkdir -p dist
-      printf '%s' "$version" > dist/version
-      go build -mod=readonly -trimpath -buildmode=c-shared -ldflags "-s -w -X $VERSION_SYMBOL=$version" -o "dist/$PLUGIN.so" "$ENTRY"
+    - go test -mod=readonly ./...
+    - bash ci/build.sh
   artifacts:
-    paths: [dist/version, dist/*.so]
+    paths: [dist/version, dist/*/*]
     expire_in: 1 day
 
 publish:

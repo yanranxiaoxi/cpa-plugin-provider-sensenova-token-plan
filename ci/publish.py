@@ -35,20 +35,30 @@ def api(url, *args, optional=False):
     return data
 
 
-archive = Path(f'dist/{plugin}_{version}_linux_amd64.zip')
-with ZipFile(archive, 'w') as z:
-    for path in (Path(f'dist/{plugin}.so'), Path('LICENSE'), Path('NOTICE'), Path('README.md')):
-        if path.is_file():
-            z.writestr(ZipInfo(path.name), path.read_bytes(), compress_type=ZIP_DEFLATED)
+archives, artifacts = [], []
+# The registry lists archives by file name, so keep the same order here.
+for library in sorted(Path('dist').glob('*_*/' + plugin + '.*')):
+    if library.suffix == '.h':
+        continue
+    goos, goarch = library.parent.name.split('_')
+    archive = Path(f'dist/{plugin}_{version}_{goos}_{goarch}.zip')
+    with ZipFile(archive, 'w') as z:
+        for path in (library, Path('LICENSE'), Path('NOTICE'), Path('README.md')):
+            if path.is_file():
+                z.writestr(ZipInfo(path.name), path.read_bytes(), compress_type=ZIP_DEFLATED)
+    archives.append(archive)
+    artifacts.append({'goos': goos, 'goarch': goarch, 'url': f'{base}/{archive.name}',
+                      'sha256': hashlib.sha256(archive.read_bytes()).hexdigest(),
+                      'size': archive.stat().st_size})
+if len(archives) != (6 if tag else 1):
+    raise RuntimeError(f'Unexpected platforms: {archives}')
 
-checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
 sums = Path('dist/SHA256SUMS')
-sums.write_text(f'{checksum}  {archive.name}\n')
+sums.write_text(''.join(f"{a['sha256']}  {p.name}\n" for a, p in zip(artifacts, archives)))
 manifest = Path('dist/install.json')
-manifest.write_text(json.dumps({'version': version, 'install': {'type': 'direct', 'artifacts': [{
-    'goos': 'linux', 'goarch': 'amd64', 'url': f'{base}/{archive.name}',
-    'sha256': checksum, 'size': archive.stat().st_size,
-}]}}, indent=2) + '\n')
+manifest.write_text(json.dumps({'version': version, 'install': {
+    'type': 'direct', 'artifacts': artifacts}}, indent=2) + '\n')
+
 
 def previous_nightlies():
     # Snapshot all pages before deleting anything. Only CI-generated versions qualify.
@@ -78,7 +88,7 @@ if not tag:
             raise SystemExit(0)
 
 links = []
-for path in (archive, sums, manifest):
+for path in (*archives, sums, manifest):
     url = f'{base}/{path.name}'
     # Generic package downloads may redirect to object storage. Check the
     # authenticated upload response instead of sending credentials there.
@@ -91,7 +101,7 @@ if tag:
     existing = api(f'{releases}/{quote(tag, safe="")}', optional=True)
     if existing is None:
         payload = {'name': f'{plugin} {tag}', 'tag_name': tag, 'assets': {'links': links},
-                   'description': f'Linux amd64 · SHA256 `{checksum}`'}
+                   'description': 'Linux, macOS and Windows on amd64 and arm64. Verify downloads with SHA256SUMS.'}
         api(releases, '--json', json.dumps(payload))
     elif not {x['url'] for x in links} <= {x['url'] for x in json.loads(existing)['assets']['links']}:
         raise RuntimeError('Existing release does not link to these packages')
