@@ -162,7 +162,7 @@ func (s *service) dispatch(method string, raw []byte) (any, error) {
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, err
 		}
-		return c.execute(r, meta.Stream, method == abi.MethodExecutorExecuteStream)
+		return s.execute(c, r, meta.Stream, method == abi.MethodExecutorExecuteStream)
 	default:
 		return nil, abi.NewError("unsupported_method", "unsupported SenseNova method", 501)
 	}

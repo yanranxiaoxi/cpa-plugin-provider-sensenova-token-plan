@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -31,7 +33,7 @@ func imageEndpointFromRequest(r api.ExecutorRequest) (string, bool) {
 	return gateway + "/images/generations", false
 }
 
-func (c client) execute(r api.ExecutorRequest, streamID string, stream bool) (any, error) {
+func (s *service) execute(c client, r api.ExecutorRequest, streamID string, stream bool) (any, error) {
 	k, err := parse(r.StorageJSON)
 	if err != nil {
 		return nil, err
@@ -40,7 +42,7 @@ func (c client) execute(r api.ExecutorRequest, streamID string, stream bool) (an
 		return nil, errors.New("SenseNova 凭据已禁用")
 	}
 	if isImageExecutorRequest(r) {
-		return c.executeImage(k, r)
+		return s.executeImage(c, k, r)
 	}
 	var body map[string]json.RawMessage
 	if json.Unmarshal(r.Payload, &body) != nil || body == nil || r.Model == "" {
@@ -58,7 +60,7 @@ func (c client) execute(r api.ExecutorRequest, streamID string, stream bool) (an
 		if err = c.call(abi.MethodHostHTTPDo, req, &res); err != nil {
 			return nil, err
 		}
-		if err = status(res.StatusCode, res.Headers); err != nil {
+		if err = s.httpError(k, r.Model, res.StatusCode, res.Headers); err != nil {
 			return nil, err
 		}
 		if !json.Valid(res.Body) {
@@ -78,7 +80,7 @@ func (c client) execute(r api.ExecutorRequest, streamID string, stream bool) (an
 	if err = c.call(abi.MethodHostHTTPDoStream, req, &res); err != nil {
 		return nil, err
 	}
-	if err = status(res.Status, res.Headers); err != nil {
+	if err = s.httpError(k, r.Model, res.Status, res.Headers); err != nil {
 		if res.Stream != "" {
 			_ = c.call(abi.MethodHostHTTPStreamClose, object{"stream_id": res.Stream}, nil)
 		}
@@ -91,7 +93,33 @@ func (c client) execute(r api.ExecutorRequest, streamID string, stream bool) (an
 	return object{"headers": http.Header{"Content-Type": {"text/event-stream"}, "Cache-Control": {"no-cache"}}}, nil
 }
 
-func (c client) executeImage(k credential, r api.ExecutorRequest) (any, error) {
+func (s *service) httpError(k credential, model string, code int, headers http.Header) error {
+	if code == http.StatusTooManyRequests {
+		return s.rateLimitError(k, model, headers)
+	}
+	return status(code, headers)
+}
+
+func (s *service) rateLimitError(k credential, model string, headers http.Header) error {
+	e := abi.NewError("sensenova_http", "SenseNova HTTP 429", http.StatusTooManyRequests)
+	e.Retryable = true
+	if n, err := strconv.Atoi(headers.Get("Retry-After")); err == nil && n > 0 {
+		e.RetryAfterSeconds = n
+	}
+	if k.Console != nil && k.Console.Access != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		pools, err := s.console.readPools(ctx, k.Console)
+		cancel()
+		if err == nil {
+			if seconds := cooldownSecondsForModel(pools, model, time.Now()); seconds > e.RetryAfterSeconds {
+				e.RetryAfterSeconds = seconds
+			}
+		}
+	}
+	return e
+}
+
+func (s *service) executeImage(c client, k credential, r api.ExecutorRequest) (any, error) {
 	if r.Stream {
 		return nil, abi.NewError("invalid_request", "商汤图片接口暂不支持流式输出", 400)
 	}
@@ -114,7 +142,7 @@ func (c client) executeImage(k credential, r api.ExecutorRequest) (any, error) {
 	if err = c.call(abi.MethodHostHTTPDo, req, &res); err != nil {
 		return nil, err
 	}
-	if err = status(res.StatusCode, res.Headers); err != nil {
+	if err = s.httpError(k, r.Model, res.StatusCode, res.Headers); err != nil {
 		return nil, err
 	}
 	if !json.Valid(res.Body) {

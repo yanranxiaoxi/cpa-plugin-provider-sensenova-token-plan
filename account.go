@@ -8,6 +8,7 @@ import (
 	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -89,19 +90,134 @@ func (w window) bucket(period, label string) (api.QuotaBucket, bool) {
 	}
 	return b, true
 }
+func (c console) readPoolBody(ctx context.Context, g *grant) ([]byte, error) {
+	code, _, body, err := request(ctx, c.client(), poolURL, "", nil, g.Access)
+	if err != nil {
+		return nil, err
+	}
+	if code == 401 {
+		return nil, errUnauthorized
+	}
+	if code != 200 {
+		return nil, fmt.Errorf("商汤积分查询 HTTP %d", code)
+	}
+	return body, nil
+}
 func (c console) readQuota(g *grant) (api.QuotaFetchResponse, error) {
 	var out api.QuotaFetchResponse
-	code, _, body, err := request(context.Background(), c.client(), poolURL, "", nil, g.Access)
+	body, err := c.readPoolBody(context.Background(), g)
 	if err != nil {
 		return out, err
 	}
-	if code == 401 {
-		return out, errUnauthorized
-	}
-	if code != 200 {
-		return out, fmt.Errorf("商汤积分查询 HTTP %d", code)
-	}
 	return parseQuota(body)
+}
+func (c console) readPools(ctx context.Context, g *grant) ([]pool, error) {
+	body, err := c.readPoolBody(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		Pools []pool `json:"pools"`
+	}
+	if json.Unmarshal(body, &in) != nil || len(in.Pools) > 16 {
+		return nil, errors.New("商汤积分响应格式异常")
+	}
+	return in.Pools, nil
+}
+
+const (
+	quotaCooldownGrace = 5 * time.Second
+	quotaCooldownMax   = 7*24*time.Hour + time.Hour
+)
+
+type poolState struct {
+	exhausted bool
+	ready     time.Time
+	known     bool
+}
+
+// exhaustedReset reports whether a window is exhausted and when it resets.
+// known is false when a window is unreadable or exhausted without a usable reset.
+func (w window) exhaustedReset(now time.Time) (exhausted bool, ready time.Time, known bool) {
+	n, e1 := w.Remaining.Float64()
+	limit, e2 := w.Limit.Float64()
+	if e1 != nil || e2 != nil || limit <= 0 || n < 0 || n > limit {
+		return false, time.Time{}, false
+	}
+	if n > 0 {
+		return false, time.Time{}, true
+	}
+	ts, e := w.Reset.Int64()
+	if e != nil || ts <= 0 || ts >= 253402300800 {
+		return true, time.Time{}, false
+	}
+	t := time.Unix(ts, 0)
+	if !t.After(now) {
+		return false, time.Time{}, true
+	}
+	return true, t, true
+}
+
+func (p pool) state(now time.Time) poolState {
+	st := poolState{known: true}
+	for _, w := range []window{p.Short, p.Week} {
+		exhausted, ready, known := w.exhaustedReset(now)
+		if !exhausted {
+			continue
+		}
+		st.exhausted = true
+		if !known {
+			st.known = false
+			return st
+		}
+		if st.ready.IsZero() || ready.After(st.ready) {
+			st.ready = ready
+		}
+	}
+	return st
+}
+
+func isFlashLiteModel(model string) bool {
+	name := strings.ToLower(strings.TrimSpace(model))
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	return strings.HasPrefix(name, "sensenova-") && strings.HasSuffix(name, "-flash-lite")
+}
+
+// cooldownSecondsForModel derives a quota-based cooldown from the pool(s) that
+// actually serve the model. Flash-Lite first spends its dedicated pool and falls
+// back to general points, so it only has a pool-wide quota block when both pools
+// are exhausted; general models only use the general pool.
+func cooldownSecondsForModel(pools []pool, model string, now time.Time) int {
+	states := map[string]poolState{}
+	for _, p := range pools {
+		if p.Type == "default" || p.Type == "dedicated" {
+			states[p.Type] = p.state(now)
+		}
+	}
+	var until time.Time
+	if isFlashLiteModel(model) {
+		def, okDef := states["default"]
+		ded, okDed := states["dedicated"]
+		if okDef && okDed && def.exhausted && ded.exhausted {
+			for _, st := range []poolState{def, ded} {
+				if st.known && st.ready.After(now) && (until.IsZero() || st.ready.Before(until)) {
+					until = st.ready
+				}
+			}
+		}
+	} else if def, ok := states["default"]; ok && def.exhausted && def.known && def.ready.After(now) {
+		until = def.ready
+	}
+	if until.IsZero() {
+		return 0
+	}
+	d := until.Sub(now) + quotaCooldownGrace
+	if d > quotaCooldownMax {
+		d = quotaCooldownMax
+	}
+	return int(math.Ceil(d.Seconds()))
 }
 func parseQuota(body []byte) (api.QuotaFetchResponse, error) {
 	var out api.QuotaFetchResponse

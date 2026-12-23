@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -240,5 +243,74 @@ func TestConnectPageAlwaysAsksForManagementKey(t *testing.T) {
 	res := resAny.(api.ManagementResponse)
 	if res.StatusCode != 200 || !strings.Contains(string(res.Body), `id="admin"`) || strings.Contains(string(res.Body), "test-admin-pass") || strings.Contains(string(res.Body), "__CPA_ADMIN_KEY_JSON__") {
 		t.Fatalf("connect page should always ask for management key: %d", res.StatusCode)
+	}
+}
+
+func TestFlashLitePoolCooldown(t *testing.T) {
+	now := time.Now()
+	win := func(remaining, limit float64, reset time.Time) window {
+		return window{Remaining: json.Number(strconv.FormatFloat(remaining, 'f', -1, 64)), Limit: json.Number(strconv.FormatFloat(limit, 'f', -1, 64)), Reset: json.Number(strconv.FormatInt(reset.Unix(), 10))}
+	}
+	healthy := func(poolType string, limit float64) pool {
+		return pool{Type: poolType, Short: win(limit/2, limit, time.Time{}), Week: win(limit, limit*10, time.Time{})}
+	}
+	defaultExhausted := pool{Type: "default", Short: win(0, 120000, now.Add(300*time.Second)), Week: win(100, 1200000, time.Time{})}
+	dedicatedExhausted := pool{Type: "dedicated", Short: win(0, 60000, now.Add(120*time.Second)), Week: win(100, 600000, time.Time{})}
+	if !isFlashLiteModel("sensenova-6.8-flash-lite") || isFlashLiteModel("sensenova-6.9-flash") || isFlashLiteModel("sensenova-u1.6-lite") || isFlashLiteModel("kimi-k3") {
+		t.Fatal("bad flash-lite model detection")
+	}
+	if got := cooldownSecondsForModel([]pool{defaultExhausted, healthy("dedicated", 60000)}, "sensenova-6.9-flash", now); got < 300 || got > 312 {
+		t.Fatalf("general cooldown = %d", got)
+	}
+	if got := cooldownSecondsForModel([]pool{defaultExhausted, dedicatedExhausted}, "sensenova-6.8-flash-lite", now); got < 120 || got > 132 {
+		t.Fatalf("flash-lite cooldown = %d, want earliest pool recovery", got)
+	}
+	if got := cooldownSecondsForModel([]pool{defaultExhausted, healthy("dedicated", 60000)}, "sensenova-6.8-flash-lite", now); got != 0 {
+		t.Fatalf("flash-lite with healthy dedicated pool should not quota-cool: %d", got)
+	}
+	if got := cooldownSecondsForModel([]pool{healthy("default", 120000), dedicatedExhausted}, "sensenova-6.8-flash-lite", now); got != 0 {
+		t.Fatalf("flash-lite with healthy general pool should not quota-cool: %d", got)
+	}
+}
+
+func TestRateLimitUsesModelPoolReset(t *testing.T) {
+	now := time.Now()
+	resetDefault := now.Add(900 * time.Second).Unix()
+	resetDedicated := now.Add(300 * time.Second).Unix()
+	quotaBody := fmt.Sprintf(`{"pools":[{"pool_type":"default","window_5h":{"limit":120000,"remaining":0,"reset_at":%d},"window_7d":{"limit":1200000,"remaining":500}},{"pool_type":"dedicated","window_5h":{"limit":60000,"remaining":0,"reset_at":%d},"window_7d":{"limit":600000,"remaining":500}}]}`, resetDefault, resetDedicated)
+	storage := fmt.Sprintf(`{"type":"sensenova-token-plan","api_key":"runtime-fixture","quota_auth":{"access_token":"quota-token","refresh_token":"r","expires_at":%d}}`, now.Add(time.Hour).Unix())
+	for _, tc := range []struct {
+		model string
+		min   int
+		max   int
+	}{
+		{"sensenova-6.8-flash-lite", 295, 320},
+		{"sensenova-6.9-flash", 895, 920},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			s := newService(nil)
+			s.console.transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() != poolURL || req.Header.Get("Authorization") != "Bearer quota-token" {
+					t.Fatal("bad quota lookup during 429")
+				}
+				return response(200, quotaBody), nil
+			})
+			s.host = func(method string, b []byte) ([]byte, error) {
+				if method != abi.MethodHostHTTPDo {
+					t.Fatal(method)
+				}
+				return reply(api.HTTPResponse{StatusCode: 429, Headers: http.Header{}, Body: []byte("quota_exceeded")})
+			}
+			req := api.ExecutorRequest{StorageJSON: []byte(storage), Model: tc.model, Payload: []byte(`{"model":"old"}`)}
+			b, _ := json.Marshal(req)
+			res := s.Call(abi.MethodExecutorExecute, b)
+			var env abi.Envelope
+			if json.Unmarshal(res, &env) != nil || env.Error == nil {
+				t.Fatalf("expected 429 error, got %s", res)
+			}
+			if env.Error.HTTPStatus != 429 || bytes.Contains(res, []byte(`"credential_scoped":true`)) || env.Error.RetryAfterSeconds < tc.min || env.Error.RetryAfterSeconds > tc.max {
+				t.Fatalf("unexpected error: %+v", env.Error)
+			}
+		})
 	}
 }
