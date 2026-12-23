@@ -41,7 +41,7 @@ func TestLoginOnceAndCatalog(t *testing.T) {
 		t.Fatal("not authorized")
 	}
 	models := rpc[api.ModelResponse](t, s, abi.MethodModelForAuth, api.AuthModelRequest{StorageJSON: a.Auth.StorageJSON})
-	if len(models.Models) != 2 || models.Models[0].ID != "m" || models.Models[0].Type != "chat" || models.Models[1].ID != "picture" || models.Models[1].Type != "openai-image" {
+	if len(models.Models) != 2 || models.Models[0].ID != "m" || models.Models[0].Type != "sensenova" || models.Models[1].ID != "picture" || models.Models[1].Type != "openai-image" {
 		t.Fatal("invalid filtering")
 	}
 	if rpc[api.AuthLoginPollResponse](t, s, abi.MethodAuthLoginPoll, api.AuthLoginPollRequest{State: l.State}).Status != api.AuthLoginStatusError {

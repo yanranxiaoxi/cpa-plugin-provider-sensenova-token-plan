@@ -53,7 +53,7 @@ func (c client) models(k credential) (api.ModelResponse, error) {
 			continue
 		}
 		seen[m.ID] = true
-		kind := "chat"
+		kind := "sensenova"
 		params := []string{"tools", "tool_choice", "stream", "max_tokens", "temperature", "top_p"}
 		if !text && image {
 			kind = "openai-image"
