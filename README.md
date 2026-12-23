@@ -17,6 +17,8 @@ plugins:
 2. 从 CPAMC 的 OAuth 登录 → SenseNova Token Plan 发起接入。这里复用 CPA 登录入口，**不是第三方 OAuth**。在本人可信的 CPA 站点输入已有的 [Token Plan API Key](https://platform.sensenova.cn/console/keys)。CPA 配置文件中的管理密钥是 bcrypt 密文，无法还原为明文用于登录，因此接入页始终需要手动填写 CPA 管理密钥（明文）。表单在五分钟内有效，仅验证目录，不调用推理。如需额度，勾选「关联商汤控制台，查询积分」，填写对应账号和密码后提交。回管理页等待轮询成功并保存认证文件。不要上传认证文件、分享登录链接或公开管理密钥。
 3. 在认证文件中检查模型。动态读取官方 `/v1/models`，注册带 `tokenplan` 标记的文本模型和图片模型（如 `sensenova-u1.6-lite`）。文本模型（如 `sensenova-6.9-flash`）支持流式与工具调用，走 Chat Completions；图片模型以 `openai-image` 类型注册，可通过 CPA 的 `/v1/images/generations` 文生图和 `/v1/images/edits` 图片编辑调用（支持 JSON `images[].image_url` 以及 multipart 图片上传）。别名与排除交 CPA，其他协议入口依赖 CPA 转换。官方服务决定实际权限和计费。CPA 保存 API Key；换 Key 会创建新的凭据，旧记录需要手动停用。
 
+目录保留上游发版时间和有效的上下文、输出上限。纯图片输出按输入模态声明生成或编辑方法；同时有文本与其他输出时只注册对话，不假定同一 ID 有独立图片接口。仅对[官方文档](https://platform.sensenova.cn/docs)明确列出推理档位的模型补充 `reasoning_effort`，不会用固定名单限制模型发现。
+
 ## 可选：独立查询额度
 
 插件直接连接商汤中国站控制台和 SenseCore IAM，不再需要 Node.js、Playwright、浏览器常驻或额外服务。仅填写 API Key 时可以调用模型，但不能查看控制台积分。旧预览版用户如需额度，请重新发起接入并勾选控制台选项。

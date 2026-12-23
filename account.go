@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
-	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"math"
 	"strings"
 	"time"
+
+	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 func contains(a []string, value string) bool {
@@ -20,6 +21,26 @@ func contains(a []string, value string) bool {
 	}
 	return false
 }
+
+// The catalog does not specify effort levels. Only advertise documented Chat
+// controls; never infer them from a model family or a user-defined alias.
+func thinkingFor(id string) *api.ThinkingSupport {
+	switch id {
+	case "sensenova-6.9-flash", "deepseek-flash":
+		// CPA validates same-protocol requests before dispatch, including aliases.
+		levels := []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+		if id == "deepseek-flash" {
+			levels = append(levels, "ultra")
+		}
+		return &api.ThinkingSupport{ZeroAllowed: true, Levels: levels}
+	case "sensenova-6.8-flash-lite":
+		return &api.ThinkingSupport{ZeroAllowed: true, Levels: []string{"low", "medium", "high", "max"}}
+	case "glm-5.3":
+		return &api.ThinkingSupport{Levels: []string{"low", "high", "max"}}
+	}
+	return nil
+}
+
 func (c client) models(k credential) (api.ModelResponse, error) {
 	out := api.ModelResponse{Provider: provider, Models: []api.ModelInfo{}}
 	if k.Disabled {
@@ -35,6 +56,7 @@ func (c client) models(k credential) (api.ModelResponse, error) {
 	var catalog struct {
 		Data []struct {
 			ID         string
+			Created    int64
 			Businesses []string
 			Input      []string `json:"input_modalities"`
 			Output     []string `json:"output_modalities"`
@@ -47,19 +69,44 @@ func (c client) models(k credential) (api.ModelResponse, error) {
 	}
 	seen := map[string]bool{}
 	for _, m := range catalog.Data {
-		text := contains(m.Output, "text")
-		image := contains(m.Output, "image")
-		if m.ID == "" || seen[m.ID] || !contains(m.Businesses, "tokenplan") || (!text && !image) {
+		m.ID = strings.TrimSpace(m.ID)
+		if m.ID == "" || seen[m.ID] || !contains(m.Businesses, "tokenplan") {
+			continue
+		}
+		info := api.ModelInfo{ID: m.ID, DisplayName: m.ID, Name: m.ID, Object: "model", Created: m.Created, OwnedBy: provider, SupportedInputModalities: m.Input}
+		switch {
+		case contains(m.Output, "text"):
+			// One upstream ID has one CPA type. Mixed output is not proof of an Images endpoint.
+			info.Type = "sensenova"
+			info.SupportedOutputModalities = []string{"text"}
+			info.SupportedGenerationMethods = []string{"chat"}
+			info.ContextLength = max(m.Context, 0)
+			info.MaxCompletionTokens = max(m.Max, 0)
+			info.OutputTokenLimit = info.MaxCompletionTokens
+			info.SupportedParameters = []string{"tools", "tool_choice", "stream", "max_tokens", "temperature", "top_p"}
+			info.Thinking = thinkingFor(m.ID)
+			if info.Thinking != nil {
+				info.SupportedParameters = append(info.SupportedParameters, "reasoning_effort")
+			}
+		case len(m.Output) == 1 && m.Output[0] == "image":
+			info.Type = "openai-image"
+			info.SupportedOutputModalities = m.Output
+			info.SupportedParameters = []string{"prompt", "n", "size", "response_format", "output_format", "watermark", "prompt_extend", "self_correction"}
+			if contains(m.Input, "text") || len(m.Input) == 0 {
+				info.SupportedGenerationMethods = append(info.SupportedGenerationMethods, "images/generations")
+			}
+			if contains(m.Input, "image") {
+				info.SupportedGenerationMethods = append(info.SupportedGenerationMethods, "images/edits")
+				info.SupportedParameters = append(info.SupportedParameters, "images")
+			}
+			if len(info.SupportedGenerationMethods) == 0 {
+				continue
+			}
+		default:
 			continue
 		}
 		seen[m.ID] = true
-		kind := "sensenova"
-		params := []string{"tools", "tool_choice", "stream", "max_tokens", "temperature", "top_p"}
-		if !text && image {
-			kind = "openai-image"
-			params = []string{"prompt", "n", "size", "response_format", "output_format", "watermark", "prompt_extend", "self_correction"}
-		}
-		out.Models = append(out.Models, api.ModelInfo{ID: m.ID, DisplayName: m.ID, Name: m.ID, Object: "model", Type: kind, OwnedBy: provider, ContextLength: m.Context, MaxCompletionTokens: m.Max, OutputTokenLimit: m.Max, SupportedInputModalities: m.Input, SupportedOutputModalities: m.Output, SupportedParameters: params})
+		out.Models = append(out.Models, info)
 	}
 	if len(out.Models) == 0 {
 		return out, errors.New("无可用 Token Plan 模型")

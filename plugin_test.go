@@ -49,6 +49,34 @@ func TestLoginOnceAndCatalog(t *testing.T) {
 	}
 }
 
+func TestCatalogCapabilities(t *testing.T) {
+	s := mock(t, func(api.HTTPRequest) string {
+		return `{"data":[
+			{"id":"sensenova-6.9-flash","created":123,"businesses":["tokenplan"],"input_modalities":["text","image"],"output_modalities":["text"],"context_length":9000,"max_output_length":2048},
+			{"id":"mixed","businesses":["tokenplan"],"output_modalities":["text","image"]},
+			{"id":"new-image","businesses":["tokenplan"],"input_modalities":["text","image"],"output_modalities":["image"]},
+			{"id":"video","businesses":["tokenplan"],"output_modalities":["video"]},
+			{"id":"speech","businesses":["tokenplan"],"output_modalities":["audio"]}]}`
+	})
+	models := rpc[api.ModelResponse](t, s, abi.MethodModelForAuth, api.AuthModelRequest{StorageJSON: []byte(fixture)}).Models
+	if len(models) != 3 {
+		t.Fatal(models)
+	}
+	chat, mixed, image := models[0], models[1], models[2]
+	if chat.Created != 123 || chat.ContextLength != 9000 || chat.MaxCompletionTokens != 2048 || chat.Thinking == nil || !chat.Thinking.ZeroAllowed || !contains(chat.SupportedParameters, "reasoning_effort") {
+		t.Fatal(chat)
+	}
+	if mixed.Type != "sensenova" || mixed.Thinking != nil || strings.Join(mixed.SupportedOutputModalities, ",") != "text" {
+		t.Fatal(mixed)
+	}
+	if image.Type != "openai-image" || image.Thinking != nil || strings.Join(image.SupportedGenerationMethods, ",") != "images/generations,images/edits" || contains(image.SupportedParameters, "stream") {
+		t.Fatal(image)
+	}
+	if !contains(chat.Thinking.Levels, "medium") || !contains(thinkingFor("deepseek-flash").Levels, "ultra") || thinkingFor("glm-5.3").ZeroAllowed || !contains(thinkingFor("sensenova-6.8-flash-lite").Levels, "medium") {
+		t.Fatal("wrong effort controls")
+	}
+}
+
 func TestQuotaWindows(t *testing.T) {
 	s := newService(nil)
 	k, _ := parse([]byte(fixture))
