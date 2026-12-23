@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 
@@ -234,20 +233,12 @@ func TestMultipartImageEditConversion(t *testing.T) {
 	}
 }
 
-func TestConnectPageUsesManagementPassword(t *testing.T) {
+func TestConnectPageAlwaysAsksForManagementKey(t *testing.T) {
 	t.Setenv("MANAGEMENT_PASSWORD", "test-admin-pass")
 	s := newService(nil)
-	start := rpc[api.AuthLoginStartResponse](t, s, abi.MethodAuthLoginStart, api.AuthLoginStartRequest{Provider: provider})
-	body, _ := json.Marshal(start)
-	var st api.AuthLoginStartResponse
-	_ = json.Unmarshal(body, &st)
-	resAny, _ := s.manage(client{}, api.ManagementRequest{Method: "GET", Path: "/connect", Query: url.Values{"state": {st.State}}})
+	resAny, _ := s.manage(client{}, api.ManagementRequest{Method: "GET", Path: "/connect"})
 	res := resAny.(api.ManagementResponse)
-	if res.StatusCode != 200 || !strings.Contains(string(res.Body), "test-admin-pass") || strings.Contains(string(res.Body), "__CPA_ADMIN_KEY_JSON__") {
-		t.Fatalf("management key not injected: %d", res.StatusCode)
-	}
-	resAny, _ = s.manage(client{}, api.ManagementRequest{Method: "GET", Path: "/connect", Query: url.Values{"state": {"bad"}}})
-	if resAny.(api.ManagementResponse).StatusCode != 403 || strings.Contains(string(resAny.(api.ManagementResponse).Body), "test-admin-pass") {
-		t.Fatal("invalid state received management key")
+	if res.StatusCode != 200 || !strings.Contains(string(res.Body), `id="admin"`) || strings.Contains(string(res.Body), "test-admin-pass") || strings.Contains(string(res.Body), "__CPA_ADMIN_KEY_JSON__") {
+		t.Fatalf("connect page should always ask for management key: %d", res.StatusCode)
 	}
 }

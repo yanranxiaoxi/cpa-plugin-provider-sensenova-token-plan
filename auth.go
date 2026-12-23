@@ -103,28 +103,7 @@ func result(status int, msg string) api.ManagementResponse {
 }
 func (s *service) manage(c client, r api.ManagementRequest) (any, error) {
 	if r.Method == "GET" && strings.HasSuffix(r.Path, "/connect") {
-		state := ""
-		if r.Query != nil {
-			state = r.Query.Get("state")
-		}
-		s.mu.Lock()
-		d := s.pending[state]
-		ok := state != "" && d != nil && time.Now().Before(d.until) && d.auth == nil
-		s.mu.Unlock()
-		if !ok {
-			return api.ManagementResponse{StatusCode: 403, Body: []byte("<!doctype html><meta charset=utf-8><p>链接已失效，请从 CPAMC 重新发起接入。</p>"), Headers: http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}}}, nil
-		}
-		html := string(page)
-		admin, _ := os.LookupEnv("MANAGEMENT_PASSWORD")
-		admin = strings.TrimSpace(admin)
-		replacement := "null"
-		if admin != "" {
-			if b, errMarshal := json.Marshal(admin); errMarshal == nil {
-				replacement = string(b)
-			}
-		}
-		html = strings.Replace(html, `"__CPA_ADMIN_KEY_JSON__"`, replacement, 1)
-		return api.ManagementResponse{StatusCode: 200, Body: []byte(html), Headers: http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}, "Referrer-Policy": {"no-referrer"}, "Content-Security-Policy": {"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}}}, nil
+		return api.ManagementResponse{StatusCode: 200, Body: page, Headers: http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}, "Referrer-Policy": {"no-referrer"}, "Content-Security-Policy": {"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}}}, nil
 	}
 	if r.Method != "POST" || len(r.Body) > 65536 {
 		return result(400, "请求无效"), nil

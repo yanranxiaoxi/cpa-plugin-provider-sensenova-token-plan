@@ -11,9 +11,8 @@
 <label>商汤控制台密码<input type="password" id="pass" autocomplete="off"></label></section>
 <button style="margin-top:18px">验证并接入</button></form><output id="msg" aria-live="polite"></output></main>
 <script>
-const state=new URLSearchParams(location.search).get('state')||'',injectedAdminKey="__CPA_ADMIN_KEY_JSON__",form=document.querySelector('form'),msg=document.querySelector('output');
+const state=new URLSearchParams(location.search).get('state')||'',form=document.querySelector('form'),msg=document.querySelector('output');
 history.replaceState(null,'',location.pathname);
-const adminRow=document.querySelector('#admin').closest('label');if(injectedAdminKey){adminRow.hidden=true;document.querySelector('#admin').required=false;msg.textContent='已从 CPA 环境变量读取管理密钥。';}
 const base=location.pathname.split('/v0/resource/')[0]+'/v8/management/';
 const id='provider-sensenova-token-plan';
 if(!state){form.hidden=true;msg.textContent='链接已失效，请从 CPAMC 重新发起接入。'}
@@ -23,7 +22,7 @@ quota.onchange=()=>{extra.hidden=!quota.checked;user.required=pass.required=quot
 form.onsubmit=async e=>{e.preventDefault();form.querySelector('button').disabled=true;
 msg.textContent='正在验证，请勿重复提交…';
 try{
- const headers={'Authorization':'Bearer '+(injectedAdminKey||document.querySelector('#admin').value.trim()),'Content-Type':'application/json'};
+ const headers={'Authorization':'Bearer '+document.querySelector('#admin').value.trim(),'Content-Type':'application/json'};
  const res=await fetch(base+'plugins',{headers,redirect:'error',cache:'no-store'});
  if(!res.ok)throw Error('管理认证失败，请核对 CPA 管理密钥。');
  const p=(await res.json()).plugins.find(x=>x.id===id&&x.effective_enabled);
