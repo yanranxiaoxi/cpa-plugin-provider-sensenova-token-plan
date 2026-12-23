@@ -46,14 +46,22 @@ func (c client) models(k credential) (api.ModelResponse, error) {
 	}
 	seen := map[string]bool{}
 	for _, m := range catalog.Data {
-		if m.ID == "" || seen[m.ID] || !contains(m.Businesses, "tokenplan") || !contains(m.Output, "text") {
+		text := contains(m.Output, "text")
+		image := contains(m.Output, "image")
+		if m.ID == "" || seen[m.ID] || !contains(m.Businesses, "tokenplan") || (!text && !image) {
 			continue
 		}
 		seen[m.ID] = true
-		out.Models = append(out.Models, api.ModelInfo{ID: m.ID, DisplayName: m.ID, Name: m.ID, Object: "model", Type: "chat", OwnedBy: provider, ContextLength: m.Context, MaxCompletionTokens: m.Max, OutputTokenLimit: m.Max, SupportedInputModalities: m.Input, SupportedOutputModalities: m.Output, SupportedParameters: []string{"tools", "tool_choice", "stream", "max_tokens", "temperature", "top_p"}})
+		kind := "chat"
+		params := []string{"tools", "tool_choice", "stream", "max_tokens", "temperature", "top_p"}
+		if !text && image {
+			kind = "openai-image"
+			params = []string{"prompt", "n", "size", "response_format", "output_format", "watermark", "prompt_extend", "self_correction"}
+		}
+		out.Models = append(out.Models, api.ModelInfo{ID: m.ID, DisplayName: m.ID, Name: m.ID, Object: "model", Type: kind, OwnedBy: provider, ContextLength: m.Context, MaxCompletionTokens: m.Max, OutputTokenLimit: m.Max, SupportedInputModalities: m.Input, SupportedOutputModalities: m.Output, SupportedParameters: params})
 	}
 	if len(out.Models) == 0 {
-		return out, errors.New("无可用 Token Plan 对话模型")
+		return out, errors.New("无可用 Token Plan 模型")
 	}
 	return out, nil
 }

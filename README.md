@@ -14,8 +14,8 @@ plugins:
       enabled: true
 ```
 
-2. 从 CPAMC 的 OAuth 登录 → SenseNova Token Plan 发起接入。这里复用 CPA 登录入口，**不是第三方 OAuth**。在本人可信的 CPA 站点输入 CPA 管理密钥和已有的 [Token Plan API Key](https://platform.sensenova.cn/console/keys)。表单在五分钟内有效，仅验证目录，不调用推理。如需额度，勾选「关联商汤控制台，查询积分」，填写对应账号和密码后提交。回管理页等待轮询成功并保存认证文件。不要上传认证文件、分享登录链接或公开管理密钥。
-3. 在认证文件中检查模型。动态读取官方 `/v1/models`，仅注册带 `tokenplan` 标记且支持文本输出的模型。流式和非流式走 Chat Completions，工具字段保留，别名与排除交 CPA。未实现图片生成；消息与 Responses 入口依赖 CPA 转换。官方服务决定实际权限和计费。CPA 保存 API Key；换 Key 会创建新的凭据，旧记录需要手动停用。
+2. 从 CPAMC 的 OAuth 登录 → SenseNova Token Plan 发起接入。这里复用 CPA 登录入口，**不是第三方 OAuth**。在本人可信的 CPA 站点输入已有的 [Token Plan API Key](https://platform.sensenova.cn/console/keys)。如果 CPA 设置了 `MANAGEMENT_PASSWORD` 环境变量，接入页会自动使用该管理密钥并隐藏输入框；否则才需要填写 CPA 管理密钥。表单在五分钟内有效，仅验证目录，不调用推理。如需额度，勾选「关联商汤控制台，查询积分」，填写对应账号和密码后提交。回管理页等待轮询成功并保存认证文件。不要上传认证文件、分享登录链接或公开管理密钥。
+3. 在认证文件中检查模型。动态读取官方 `/v1/models`，注册带 `tokenplan` 标记的文本模型和图片模型（如 `sensenova-u1.6-lite`）。文本模型（如 `sensenova-6.9-flash`）支持流式与工具调用，走 Chat Completions；图片模型以 `openai-image` 类型注册，可通过 CPA 的 `/v1/images/generations` 文生图和 `/v1/images/edits` 图片编辑调用（支持 JSON `images[].image_url` 以及 multipart 图片上传）。别名与排除交 CPA，其他协议入口依赖 CPA 转换。官方服务决定实际权限和计费。CPA 保存 API Key；换 Key 会创建新的凭据，旧记录需要手动停用。
 
 ## 可选：独立查询额度
 

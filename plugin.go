@@ -76,7 +76,7 @@ func (s *service) dispatch(method string, raw []byte) (any, error) {
 	c := client{s.host, meta.Callback}
 	switch method {
 	case abi.MethodPluginRegister, abi.MethodPluginReconfigure:
-		formats := []string{"chat-completions"}
+		formats := []string{"chat-completions", "openai-image"}
 		return object{"schema_version": abi.SchemaVersion, "metadata": api.Metadata{Name: "SenseNova Token Plan Provider", Version: version, Author: "XiaoXi", GitHubRepository: "https://gitlab.soraharu.com/XiaoXi/cpa-plugin-provider-sensenova-token-plan", Logo: logoURL}, "capabilities": object{
 			"management_api": true, "auth_provider": true, "model_provider": true, "quota_provider": true, "executor": true, "executor_model_scope": api.ExecutorModelScopeOAuth, "executor_input_formats": formats, "executor_output_formats": formats,
 		}}, nil

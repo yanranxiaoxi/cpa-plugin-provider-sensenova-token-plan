@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -22,8 +24,8 @@ func TestLoginOnceAndCatalog(t *testing.T) {
 		return `{"data":[{"id":"m","businesses":["tokenplan"],"output_modalities":["text"]},{"id":"picture","businesses":["tokenplan"],"output_modalities":["image"]},{"id":"paid","businesses":["metered"],"output_modalities":["text"]}]}`
 	})
 	l := rpc[api.AuthLoginStartResponse](t, s, abi.MethodAuthLoginStart, api.AuthLoginStartRequest{Provider: provider})
-	if !strings.HasSuffix(l.URL, "#"+l.State) {
-		t.Fatal("expected state fragment")
+	if !strings.Contains(l.URL, "?state="+l.State) {
+		t.Fatal("expected state query")
 	}
 	data, _ := json.Marshal(object{"key": "sk-fixture", "state": l.State})
 	for _, code := range []int{200, 409} {
@@ -37,7 +39,7 @@ func TestLoginOnceAndCatalog(t *testing.T) {
 		t.Fatal("not authorized")
 	}
 	models := rpc[api.ModelResponse](t, s, abi.MethodModelForAuth, api.AuthModelRequest{StorageJSON: a.Auth.StorageJSON})
-	if len(models.Models) != 1 || models.Models[0].ID != "m" {
+	if len(models.Models) != 2 || models.Models[0].ID != "m" || models.Models[0].Type != "chat" || models.Models[1].ID != "picture" || models.Models[1].Type != "openai-image" {
 		t.Fatal("invalid filtering")
 	}
 	if rpc[api.AuthLoginPollResponse](t, s, abi.MethodAuthLoginPoll, api.AuthLoginPollRequest{State: l.State}).Status != api.AuthLoginStatusError {
@@ -179,12 +181,73 @@ func TestOAuthEntryUsesFramelessLogo(t *testing.T) {
 }
 
 func TestLoginLinkOrigin(t *testing.T) {
-	path := "v0/resource/plugins/" + pluginID + "/connect#"
+	path := "v0/resource/plugins/" + pluginID + "/connect?state="
 	for origin, want := range map[string]string{"": path, "http://192.0.2.10:8317/": "http://192.0.2.10:8317/" + path} {
 		t.Setenv("CPA_ORIGIN", origin)
 		l := rpc[api.AuthLoginStartResponse](t, newService(nil), abi.MethodAuthLoginStart, api.AuthLoginStartRequest{Provider: provider})
 		if l.URL != want+l.State {
 			t.Fatal(l.URL)
 		}
+	}
+}
+
+func TestImageGenerationForwarding(t *testing.T) {
+	saw := false
+	s := mock(t, func(r api.HTTPRequest) string {
+		if r.URL != gateway+"/images/generations" || r.Headers.Get("Authorization") != "Bearer runtime-fixture" {
+			t.Fatal("bad image request")
+		}
+		if !bytes.Contains(r.Body, []byte(`"model":"sensenova-u1.6-lite"`)) || !bytes.Contains(r.Body, []byte(`"prompt":"cat"`)) {
+			t.Fatal("image payload lost")
+		}
+		saw = true
+		return `{"created":1,"data":[{"url":"https://example.com/a.png"}],"size":"2048x2048","output_format":"png"}`
+	})
+	req := api.ExecutorRequest{StorageJSON: []byte(fixture), Model: "sensenova-u1.6-lite", Format: "openai-image", SourceFormat: "openai-image", Metadata: object{"request_path": "/v1/images/generations"}, Payload: []byte(`{"model":"sensenova-u1.6-lite","prompt":"cat","response_format":"url"}`)}
+	out := rpc[api.ExecutorResponse](t, s, abi.MethodExecutorExecute, req)
+	if !saw || !bytes.Contains(out.Payload, []byte(`"url"`)) {
+		t.Fatal("image response not forwarded")
+	}
+}
+
+func TestMultipartImageEditConversion(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("prompt", "edit cat")
+	_ = writer.WriteField("response_format", "url")
+	_ = writer.WriteField("watermark", "false")
+	part, _ := writer.CreateFormFile("image", "a.png")
+	_, _ = part.Write([]byte("png-bytes"))
+	_ = writer.Close()
+	req := api.ExecutorRequest{Model: "sensenova-u1.6-lite", Headers: http.Header{"Content-Type": {writer.FormDataContentType()}}}
+	raw, err := normalizeImageEditsPayload(req, body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil || doc["model"] != "sensenova-u1.6-lite" || doc["prompt"] != "edit cat" || doc["response_format"] != "url" || doc["watermark"] != false {
+		t.Fatalf("bad edit payload %s", raw)
+	}
+	images, _ := doc["images"].([]any)
+	if len(images) != 1 || !strings.HasPrefix(images[0].(map[string]any)["image_url"].(string), "data:application/octet-stream;base64,") {
+		t.Fatalf("bad images %s", raw)
+	}
+}
+
+func TestConnectPageUsesManagementPassword(t *testing.T) {
+	t.Setenv("MANAGEMENT_PASSWORD", "test-admin-pass")
+	s := newService(nil)
+	start := rpc[api.AuthLoginStartResponse](t, s, abi.MethodAuthLoginStart, api.AuthLoginStartRequest{Provider: provider})
+	body, _ := json.Marshal(start)
+	var st api.AuthLoginStartResponse
+	_ = json.Unmarshal(body, &st)
+	resAny, _ := s.manage(client{}, api.ManagementRequest{Method: "GET", Path: "/connect", Query: url.Values{"state": {st.State}}})
+	res := resAny.(api.ManagementResponse)
+	if res.StatusCode != 200 || !strings.Contains(string(res.Body), "test-admin-pass") || strings.Contains(string(res.Body), "__CPA_ADMIN_KEY_JSON__") {
+		t.Fatalf("management key not injected: %d", res.StatusCode)
+	}
+	resAny, _ = s.manage(client{}, api.ManagementRequest{Method: "GET", Path: "/connect", Query: url.Values{"state": {"bad"}}})
+	if resAny.(api.ManagementResponse).StatusCode != 403 || strings.Contains(string(resAny.(api.ManagementResponse).Body), "test-admin-pass") {
+		t.Fatal("invalid state received management key")
 	}
 }
