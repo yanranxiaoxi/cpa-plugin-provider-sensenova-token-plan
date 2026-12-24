@@ -1,24 +1,47 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>接入 SenseNova Token Plan</title>
-<style>body{font:16px/1.6 system-ui;color:#252939;background:#f4f5fa;margin:10vh auto;max-width:440px;padding:16px}main{padding:28px;background:white;border-radius:20px}h1{font-size:23px}p,small{color:#555e76;font-size:14px}input,button{width:100%;box-sizing:border-box;border:1px solid #d6d8e4;border-radius:9px;font:inherit;padding:9px;margin:6px 0 16px}button{background:#494ac4;color:white;cursor:pointer}output{overflow-wrap:anywhere}</style>
+<style>
+body{font:16px/1.6 system-ui;color:#252939;background:#f4f5fa;margin:6vh auto;max-width:440px;padding:16px}
+main{padding:clamp(16px,5vw,28px);background:white;border-radius:20px}
+h1{font-size:23px;margin:4px 0 12px}
+p,small{color:#555e76;font-size:14px}
+.notice{background:#f4f5fa;border-radius:9px;padding:10px 12px}
+input,button{width:100%;box-sizing:border-box;border:1px solid #d6d8e4;border-radius:9px;font:inherit;padding:9px;margin:6px 0 16px}
+input[type=checkbox]{width:auto;margin:0 6px 0 0;accent-color:#494ac4}
+button{background:#494ac4;color:white;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+button.secondary{background:#eef0ff;color:#29308f}
+output{display:block;overflow-wrap:anywhere;color:#29308f}
+</style>
 <main><small>CPA / 添加认证文件</small><h1>SenseNova Token Plan</h1>
-<p>这是 CPA 插件页面，并非商汤官网。只在你控制的 CPA 服务器上操作。</p>
+<p>这是 CPA 插件页面，并非商汤官网。请只在你控制的 CPA 服务器上操作。管理密钥仅用于本次管理请求。API Key 将保存在 CPA 认证文件中。</p>
 <form id="form" autocomplete="off">
 <label>CPA 管理密钥<input required type="password" id="admin" autocomplete="off"></label>
 <label>Token Plan API Key<input required type="password" id="key" placeholder="sk-…" autocomplete="off"></label>
-<label><input type="checkbox" id="quota" style="width:auto;margin:0 6px 0 0">关联商汤控制台，查询积分</label>
-<section hidden id="extra"><p>确认账号与 Key 对应。账号和密码会先发给 CPA，再由插件向商汤授权。插件不保存密码，认证文件会保存可续期的控制台令牌，权限可能不限于查额度。</p>
-<label>商汤控制台用户名<input id="user" autocomplete="off"></label>
-<label>商汤控制台密码<input type="password" id="pass" autocomplete="off"></label></section>
-<button style="margin-top:18px">验证并接入</button></form><output id="msg" aria-live="polite"></output></main>
+<label><input type="checkbox" id="quota" checked aria-controls="extra">关联商汤控制台，查询积分</label>
+<section id="extra">
+<p class="notice">不查询积分可取消勾选，仅用 API Key 接入。请确认账号与 API Key 对应。账号和密码会先发给 CPA，再由插件向商汤授权。插件不保存密码，认证文件会保存可续期的控制台令牌，权限可能不限于查额度。</p>
+<label>商汤控制台用户名<input id="user" required autocomplete="off"></label>
+<label>商汤控制台密码<input type="password" id="pass" required autocomplete="off"></label></section>
+<button type="submit">验证并接入</button>
+</form>
+<output id="msg" aria-live="polite"></output>
+</main>
 <script>
 const state=new URLSearchParams(location.search).get('state')||'',form=document.querySelector('form'),msg=document.querySelector('output');
 history.replaceState(null,'',location.pathname);
 const base=location.pathname.split('/v0/resource/')[0]+'/v8/management/';
 const id='provider-sensenova-token-plan';
 if(!state){form.hidden=true;msg.textContent='链接已失效，请从 CPAMC 重新发起接入。'}
-else if(!isSecureContext)msg.textContent='当前是 HTTP 连接，密钥和密码会明文传输，请只在可信内网中使用。';
+else if(!isSecureContext){msg.textContent='当前是 HTTP 连接，认证信息会明文传输。请改用 HTTPS，或仅在可信内网中操作。';}
 const quota=document.querySelector('#quota'),extra=document.querySelector('#extra'),user=document.querySelector('#user'),pass=document.querySelector('#pass');
-quota.onchange=()=>{extra.hidden=!quota.checked;user.required=pass.required=quota.checked;if(!quota.checked){user.value=pass.value=''}};
+function syncQuota(){
+  extra.hidden = !quota.checked;
+  user.required = pass.required = quota.checked;
+  user.disabled = pass.disabled = !quota.checked;
+  if(!quota.checked) user.value = pass.value = '';
+}
+quota.onchange = syncQuota;
+syncQuota();
 form.onsubmit=async e=>{e.preventDefault();form.querySelector('button').disabled=true;
 msg.textContent='正在验证，请勿重复提交…';
 try{
