@@ -77,6 +77,24 @@ func TestCatalogCapabilities(t *testing.T) {
 	}
 }
 
+func TestQuotaPointDisplay(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"1.1991607088e+06", "1199160.71"},
+		{"1199991.0436", "1199991.04"},
+		{"120000", "120000"},
+		{"10.10", "10.1"},
+		{"0.00001", "0"},
+		{"0", "0"},
+	} {
+		w := window{Remaining: json.Number(tc.raw), Limit: "1200000"}
+		b, ok := w.bucket("weekly", "7 天")
+		n, _ := w.Remaining.Float64()
+		if !ok || b.Description != "7 天 · "+tc.want+" / 1200000 积分" || b.RemainingFraction != n/1200000 {
+			t.Errorf("%s: unexpected quota bucket %+v", tc.raw, b)
+		}
+	}
+}
+
 func TestQuotaWindows(t *testing.T) {
 	s := newService(nil)
 	k, _ := parse([]byte(fixture))

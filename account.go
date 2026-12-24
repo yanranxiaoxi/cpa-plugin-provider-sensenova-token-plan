@@ -125,13 +125,17 @@ type pool struct {
 	Week  window `json:"window_7d"`
 }
 
+func formatPoints(n float64) string {
+	return strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", n), "0"), ".")
+}
+
 func (w window) bucket(period, label string) (api.QuotaBucket, bool) {
 	n, e := w.Remaining.Float64()
 	limit, f := w.Limit.Float64()
 	if e != nil || f != nil || limit <= 0 || n < 0 || n > limit || math.IsInf(limit, 0) {
 		return api.QuotaBucket{}, false
 	}
-	b := api.QuotaBucket{Window: period, Description: fmt.Sprintf("%s · %g / %g 积分", label, n, limit), RemainingFraction: n / limit}
+	b := api.QuotaBucket{Window: period, Description: fmt.Sprintf("%s · %s / %s 积分", label, formatPoints(n), formatPoints(limit)), RemainingFraction: n / limit}
 	if ts, err := w.Reset.Int64(); err == nil && ts > 0 && ts < 253402300800 {
 		b.ResetTime = time.Unix(ts, 0).UTC().Format(time.RFC3339)
 	}
