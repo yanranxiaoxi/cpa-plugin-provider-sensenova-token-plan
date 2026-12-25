@@ -1,10 +1,43 @@
+[English](#) | [简体中文](./README.zh-Hans.md)
+
 # SenseNova Token Plan Provider
 
-适用于商汤日日新中国站的 CPA v8 原生插件，Nightly 预览版。插件 ID `provider-sensenova-token-plan`，账号类型 `sensenova-token-plan`。非商汤官方产品。
+A native [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA) v8 plugin that connects the
+[SenseNova](https://platform.sensenova.cn/) (商汤日日新) Token Plan with an API key. China site only.
+Linking the console is optional and adds credit balances.
 
-## 接入模型
+This is an unofficial plugin, not affiliated with SenseTime.
 
-1. 将 `provider-sensenova-token-plan.so` 放入支持动态插件的 CPA 的 `plugins/<系统>/<架构>/`，例如 `plugins/linux/amd64/`（macOS 为 `.dylib`，Windows 为 `.dll`）。在 CPA 合并下列配置并启动。登录链接自动使用你打开 CPAMC 的地址，反代需转发 `/v0/resource/plugins/` 和 `/v8/management/`。可信内网可以直接用 `http://内网IP:端口`，经过公网时请使用 HTTPS。可选环境变量 `CPA_ORIGIN`（例如 `http://192.168.1.10:8317`）指定 CPA 的访问地址，在两种情况下需要：想用 CPAMC 的「复制链接」按钮，或 CPAMC 与 CPA 不在同一地址。不要将插件页部署在不可信的公共代理下。
+## Features
+
+| | |
+|---|---|
+| **Text and image models** | Chat with streaming and tool calls, plus image generation and editing |
+| **Live model catalogue** | Registers models flagged `tokenplan` in the official `/v1/models` |
+| **Two credit pools** | General and Flash-Lite credits, each with 5-hour and weekly windows |
+| **Per-pool cooldown** | A rate limit on one model group does not disable the whole credential |
+
+## Quick start
+
+You need CPA v8 with plugin support and its management panel, CPAMC.
+
+### 1. Install
+
+Add the plugin registry to your CPA config, then install and enable `provider-sensenova-token-plan` from the plugin store:
+
+```yaml
+plugins:
+  enabled: true
+  store-sources:
+    - https://cpa.registry.soraharu.com/registry.json
+```
+
+<details>
+<summary>Install manually</summary>
+
+Download the package for your platform from [Releases](https://gitlab.soraharu.com/XiaoXi/cpa-plugin-provider-sensenova-token-plan/-/releases) and put the library in the
+matching plugin directory, for example `plugins/linux/amd64/provider-sensenova-token-plan.so` (`.dylib` on macOS,
+`.dll` on Windows). Merge this into your config and restart CPA:
 
 ```yaml
 plugins:
@@ -14,32 +47,82 @@ plugins:
       enabled: true
 ```
 
-2. 从 CPAMC 的 OAuth 登录 → SenseNova Token Plan 发起接入。这里复用 CPA 登录入口，**不是第三方 OAuth**。在本人可信的 CPA 站点输入已有的 [Token Plan API Key](https://platform.sensenova.cn/console/keys)。CPA 配置文件中的管理密钥是 bcrypt 密文，无法还原为明文用于登录，因此接入页始终需要手动填写 CPA 管理密钥（明文）。表单在五分钟内有效，仅验证目录，不调用推理。「关联商汤控制台，查询积分」默认勾选。填写对应账号和密码后提交；不查询积分时请取消勾选，仅提交 API Key。回管理页等待轮询成功并保存认证文件。不要上传认证文件、分享登录链接或公开管理密钥。
-3. 在认证文件中检查模型。动态读取官方 `/v1/models`，注册带 `tokenplan` 标记的文本模型和图片模型（如 `sensenova-u1.6-lite`）。文本模型（如 `sensenova-6.9-flash`）支持流式与工具调用，走 Chat Completions；图片模型以 `openai-image` 类型注册，可通过 CPA 的 `/v1/images/generations` 文生图和 `/v1/images/edits` 图片编辑调用（支持 JSON `images[].image_url` 以及 multipart 图片上传）。别名与排除交 CPA，其他协议入口依赖 CPA 转换。官方服务决定实际权限和计费。CPA 保存 API Key；换 Key 会创建新的凭据，旧记录需要手动停用。
+</details>
 
-目录保留上游发版时间和有效的上下文、输出上限。纯图片输出按输入模态声明生成或编辑方法；同时有文本与其他输出时只注册对话，不假定同一 ID 有独立图片接口。仅对[官方文档](https://platform.sensenova.cn/docs)明确列出推理档位的模型补充 `reasoning_effort`，不会用固定名单限制模型发现。
+| Channel | Platforms | Registry |
+|---|---|---|
+| Stable | Linux, macOS 12+, Windows; amd64 and arm64 | `https://cpa.registry.soraharu.com/registry.json` |
+| Nightly | Linux amd64 | `https://cpa.registry.soraharu.com/nightly/registry.json` |
 
-## 可选：独立查询额度
+Use one channel at a time. Linux builds need glibc 2.17 or later, so Alpine and other musl systems are not supported.
 
-插件直接连接商汤中国站控制台和 SenseCore IAM，不再需要 Node.js、Playwright、浏览器常驻或额外服务。仅填写 API Key 时可以调用模型，但不能查看控制台积分。旧预览版用户如需额度，请重新发起接入并勾选控制台选项。
+### 2. Connect an account
 
-- **信任边界**：这是非官方控制台接入，不是第三方注册 OAuth 客户端。只在本人管理的 CPA 上使用，并确认符合平台授权及使用条款。CPA 服务器会收到本次输入的密码，由插件使用商汤公钥加密后向 IAM 提交一次；不保存密码，不做密码重试。HTTP 会明文传输密钥和密码，只能用于可信内网，经过公网必须使用 HTTPS；关闭反代和应用层请求正文记录，切勿把管理页面放在不可信服务器上。
-- **持久化**：CPA 认证文件保存推理密钥及 `quota_auth` 下的访问令牌、刷新令牌和过期时间，控制台令牌权限可能大于查额度。本插件仅查询积分，不管理 API Key。限制认证目录访问和备份权限，禁止公开或提交凭据。自行核对 Key 和账号归属，插件无法通过模型目录证明两者一致。
-- **按需刷新**：进入额度管理或手动刷新时直接请求控制台。访问令牌剩余不足两分钟或收到 401 时尝试续期一次，成功后经 CPA 保存新授权。插件不持续轮询。刷新授权被撤销、平台要求验证码或接口变化时请重新接入，不会自动重试密码。密码提交限每实例每分钟一次。控制台网络使用 Go 默认代理环境，不跟随单个 API Key 的推理代理。
-- **验证范围**：官方 CPA v8.1.29 上完成实际账号登录、模型目录、双积分池读取，修改临时认证文件的本地到期时间后，重启触发实际续期并再次重启验证。未等待自然到期，未调用真实推理。
+In CPAMC open **OAuth Login → SenseNova Token Plan**. This opens a form served by your own CPA; it is not
+third-party OAuth. Within 5 minutes, enter an existing
+[Token Plan API key](https://platform.sensenova.cn/console/keys).
 
-通用积分与 Flash-Lite 专属积分各有 `5h`、`weekly` 两个窗口。额度按账号共享，不可把多把 Key 的余额相加。插件按原始时间戳显示，不合并积分池，不推算额度上限。管理面板时间轴可能每个视图只选择一条，详情接口应包含两组。额度不可用不会中断推理。控制台的页面结构和接口可能发生变化。
+Linking the console to query credits is ticked by default and needs the account and password that own the
+key. Untick it to submit only the API key: models work, but credits are not shown.
 
-- **按模型组冷却**：推理遇到 HTTP 429 时按模型级冷却处理，不会停用整把凭据。`sensenova-*-flash-lite` 使用 Flash-Lite 专属积分池（不足时自动回退通用积分池），通用模型只使用通用积分池。因此通用模型 429 不会冷却 flash-lite 模型；flash-lite 模型 429 也不会冷却通用模型。插件有控制台授权时会读取对应积分池的 `reset_at` 计算冷却时间：通用模型取通用池恢复时间，flash-lite 模型仅在专属池与通用池都耗尽时取两个池中最早恢复的时间；无法读取积分池时退回 `Retry-After` 或 CPA 的指数退避。
+The form asks for the CPA management key in plain text, because the config file stores only a bcrypt hash.
 
-## 构建与发布
+Copying the link, or running CPAMC and CPA at different addresses, requires the `CPA_ORIGIN` environment
+variable, for example `https://cpa.example.org`. A reverse proxy must forward `/v0/resource/plugins/` and
+`/v8/management/`. Restart CPA after changing environment variables.
 
-正式版提供 Linux、macOS（12 及以上）和 Windows 的 amd64 与 arm64 安装包，Nightly 只提供 Linux amd64。Linux 包需要 glibc 2.17 及以上，不支持 Alpine 等 musl 系统。
+The account type is `sensenova-token-plan`. A new key creates a new credential, so disable the old one yourself.
+
+### 3. Check the result
+
+The account appears under **Auth Files**, where you can view its models and set aliases or exclusions.
+Refresh **Quota Management** to see the balance.
+
+## Models
+
+- Text models use Chat Completions. Image models are registered as `openai-image` and served through `/v1/images/generations` and `/v1/images/edits`, with JSON `images[].image_url` or multipart uploads.
+- A model that outputs both text and other media is registered for chat only.
+- `reasoning_effort` levels are added only for models whose levels are listed in the [official documentation](https://platform.sensenova.cn/docs).
+
+## Quota and cooldown
+
+- Quota is queried when you open or refresh the quota page; there is no background polling. It is shared by the whole account, so do not add up several keys.
+- `sensenova-*-flash-lite` models use the Flash-Lite pool first and then the general pool. Other models use only the general pool. An HTTP 429 cools down the affected model group.
+- With the console linked, the cooldown follows the pool's `reset_at`. Otherwise it uses `Retry-After` or CPA's own backoff.
+- If quota is unavailable, inference still works.
+
+## Security
+
+- Credential files grant access to your account. Restrict who can read them and the management panel, and never commit, share or log them.
+- Do not share sign-in links. Use HTTPS when CPA is reachable from a public network.
+- The console password is encrypted with SenseTime's public key, submitted once and never stored. The console access and refresh tokens are stored, and may grant more than quota access.
+- Plain HTTP exposes the key and password. Use it only on a trusted internal network.
+- If the console authorisation is revoked or a captcha is required, connect again. Password submission is limited to once per minute.
+- The plugin cannot prove that the API key and console account belong together; check this yourself.
+- Upstream APIs and terms may change. Make sure your use is permitted.
+
+## Development
+
+Requires Go 1.26.12, CGO and a C compiler. On Linux:
 
 ```sh
 go test -mod=readonly ./...
 mkdir -p dist
-CGO_ENABLED=1 go build -mod=readonly -trimpath -buildmode=c-shared -ldflags '-s -w -X main.version=0.2.0-dev' -o dist/provider-sensenova-token-plan.so .
+CGO_ENABLED=1 go build -mod=readonly -trimpath -buildmode=c-shared \
+  -ldflags '-s -w -X main.version=0.1.0-dev' \
+  -o dist/provider-sensenova-token-plan.so .
 ```
 
-使用 Go 1.26.12、C 编译器。MIT 代码；保留 LICENSE 和 NOTICE。图标来自商汤网站，仅用于标识服务。原生桥接与执行器沿用 XiaoXi 的 OpenDesign Go 插件。GitLab CI 在 main 推送时构建 Nightly，只保留最近成功版本；打标签发布正式包及 Release。发布后触发统一注册表更新。测试版源：`https://cpa.registry.soraharu.com/nightly/registry.json`，正式版源：`https://cpa.registry.soraharu.com/registry.json`。
+| Trigger | Published |
+|---|---|
+| Push to `main` | Nightly for Linux amd64; only the latest is kept |
+| `vX.Y.Z` tag | Stable packages for 6 platforms and a GitLab Release |
+
+Both refresh the [plugin registry](https://gitlab.soraharu.com/XiaoXi/cpa-plugins-registry), which also documents how
+long older packages are kept.
+
+## Licence
+
+[MIT](LICENSE). Redistributions must keep [NOTICE](NOTICE). The provider's name and icon are used for identification only.
+
+The native bridge and executor follow the OpenDesign Go plugin in this series.
