@@ -21,6 +21,7 @@ import (
 var page []byte
 
 type credential struct {
+	Note          string `json:"note,omitempty"`
 	Type          string `json:"type"`
 	Console       *grant `json:"quota_auth,omitempty"`
 	OAuthProvider string `json:"oauth_provider"`
@@ -44,7 +45,7 @@ func (k credential) id() string {
 }
 func (k credential) auth(raw []byte, name string) api.AuthData {
 	id := k.id()
-	return api.AuthData{ID: id, Provider: provider, FileName: cmp.Or(name, id+".json"), Label: "SenseNova · " + id[len(id)-6:], StorageJSON: raw, ProxyURL: k.Proxy, Prefix: k.Prefix, Disabled: k.Disabled, Attributes: map[string]string{"auth_provider": provider}, Metadata: object{"auth_kind": "oauth"}, NextRefreshAfter: time.Now().Add(24 * time.Hour)}
+	return api.AuthData{ID: id, Provider: provider, FileName: cmp.Or(name, id+".json"), Label: "SenseNova · " + id[len(id)-6:], StorageJSON: raw, ProxyURL: k.Proxy, Prefix: k.Prefix, Disabled: k.Disabled, Attributes: map[string]string{"auth_provider": provider}, Metadata: object{"note": k.Note, "auth_kind": "oauth"}, NextRefreshAfter: time.Now().Add(24 * time.Hour)}
 }
 
 type login struct {
