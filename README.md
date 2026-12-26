@@ -87,6 +87,8 @@ Refresh **Quota Management** to see the balance.
 ## Quota and cooldown
 
 - Quota is queried when you open or refresh the quota page; there is no background polling. It is shared by the whole account, so do not add up several keys.
+- Restart CPA after upgrading. Linked console grants support automatic renewal up to two minutes before expiry, individual refresh and bulk refresh. API-key-only accounts do not require console renewal.
+- A failed console renewal leaves inference available. CPA may report the primary credential as refreshed; check quota separately. Temporary failures retry after five minutes; re-link revoked grants using the original key. The top-level `refresh_token` mirrors the console refresh token; keep the whole file private.
 - `sensenova-*-flash-lite` models use the Flash-Lite pool first and then the general pool. Other models use only the general pool. An HTTP 429 cools down the affected model group.
 - With the console linked, the cooldown follows the pool's `reset_at`. Otherwise it uses `Retry-After` or CPA's own backoff.
 - If quota is unavailable, inference still works.

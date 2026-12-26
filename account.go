@@ -309,8 +309,7 @@ func parseQuota(body []byte) (api.QuotaFetchResponse, error) {
 	return out, nil
 }
 
-// Only the quota path rotates console credentials. A rejected grant must not
-// disable inference or cause CPA to evict a perfectly valid API key.
+// Quota reads retain a lazy recovery path even if background refresh is off.
 func (s *service) quota(c client, k credential, index string) (api.QuotaFetchResponse, error) {
 	var empty api.QuotaFetchResponse
 	if k.Console == nil {
@@ -319,8 +318,6 @@ func (s *service) quota(c client, k credential, index string) (api.QuotaFetchRes
 	if k.Disabled {
 		return empty, errors.New("凭据已禁用")
 	}
-	s.quotaMu.Lock()
-	defer s.quotaMu.Unlock()
 	if k.Console.Expires > time.Now().Unix()+120 {
 		q, err := s.console.readQuota(k.Console)
 		if !errors.Is(err, errUnauthorized) {
@@ -328,27 +325,30 @@ func (s *service) quota(c client, k credential, index string) (api.QuotaFetchRes
 		}
 	}
 	// Read the latest file under the lock so parallel checks never reuse a rotated token.
+	s.quotaMu.Lock()
+	defer s.quotaMu.Unlock()
 	var current api.HostAuthGetResponse
 	if index == "" || c.call(abi.MethodHostAuthGet, object{"auth_index": index}, &current) != nil {
 		return empty, errors.New("无法读取最新认证文件，未执行续期")
 	}
 	latest, err := parse(current.JSON)
 	if err != nil || latest.Key != k.Key || latest.Disabled || latest.Console == nil {
-		return empty, errReauth
+		return empty, errors.New("商汤认证文件已变更、禁用或缺少控制台授权，请刷新账号列表")
 	}
 	if latest.Console.Access != k.Console.Access && latest.Console.Expires > time.Now().Unix()+120 {
 		return s.console.readQuota(latest.Console)
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(current.JSON, &fields) != nil || current.Name == "" {
-		return empty, errReauth
+	if current.Name == "" {
+		return empty, errors.New("商汤认证文件缺少文件名，未执行续期")
 	}
-	next, err := s.console.renew(latest.Console)
+	next, err := s.rotate(latest)
 	if err != nil {
 		return empty, err
 	}
-	fields["quota_auth"], _ = json.Marshal(next)
-	raw, _ := json.Marshal(fields)
+	raw, err := updatedGrant(current.JSON, next)
+	if err != nil {
+		return empty, err
+	}
 	if c.call(abi.MethodHostAuthSave, object{"name": current.Name, "json": json.RawMessage(raw)}, nil) != nil {
 		return empty, errors.New("商汤授权续期未能保存，请重新接入")
 	}

@@ -214,7 +214,7 @@ func (c console) login(user, password string) (*grant, error) {
 
 func (c console) renew(g *grant) (*grant, error) {
 	if g == nil || g.Refresh == "" {
-		return nil, errReauth
+		return nil, errors.New("商汤控制台缺少刷新令牌，请重新关联控制台；模型密钥不受影响")
 	}
 	return exchange(context.Background(), c.client(), url.Values{"grant_type": {"refresh_token"}, "refresh_token": {g.Refresh}})
 }

@@ -40,6 +40,7 @@ type service struct {
 	pending     map[string]*login
 	console     console
 	quotaMu     sync.Mutex
+	rotations   map[[32]byte]rotation
 	lastAttempt time.Time
 }
 
@@ -121,6 +122,9 @@ func (s *service) dispatch(method string, raw []byte) (any, error) {
 		k, err := parse(r.StorageJSON)
 		if err != nil {
 			return nil, err
+		}
+		if k.Console != nil {
+			return s.refreshConsole(r, k)
 		}
 		if _, err = c.models(k); err != nil {
 			return nil, err

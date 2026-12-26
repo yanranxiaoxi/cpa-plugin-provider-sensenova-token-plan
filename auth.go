@@ -24,6 +24,7 @@ type credential struct {
 	Note          string `json:"note,omitempty"`
 	Type          string `json:"type"`
 	Console       *grant `json:"quota_auth,omitempty"`
+	RetryAt       int64  `json:"quota_retry_at,omitempty"`
 	OAuthProvider string `json:"oauth_provider"`
 	AuthKind      string `json:"auth_kind"`
 	Key           string `json:"api_key"`
@@ -45,7 +46,20 @@ func (k credential) id() string {
 }
 func (k credential) auth(raw []byte, name string) api.AuthData {
 	id := k.id()
-	return api.AuthData{ID: id, Provider: provider, FileName: cmp.Or(name, id+".json"), Label: "SenseNova · " + id[len(id)-6:], StorageJSON: raw, ProxyURL: k.Proxy, Prefix: k.Prefix, Disabled: k.Disabled, Attributes: map[string]string{"auth_provider": provider}, Metadata: object{"note": k.Note, "auth_kind": "oauth"}, NextRefreshAfter: time.Now().Add(24 * time.Hour)}
+	a := api.AuthData{ID: id, Provider: provider, FileName: cmp.Or(name, id+".json"), Label: "SenseNova · " + id[len(id)-6:], StorageJSON: raw, ProxyURL: k.Proxy, Prefix: k.Prefix, Disabled: k.Disabled, Attributes: map[string]string{"auth_provider": provider}, Metadata: object{"note": k.Note, "auth_kind": "oauth"}}
+	if k.Console != nil && k.Console.Refresh != "" && !k.Disabled {
+		// CPA selects bulk refresh by metadata, and schedules by interval.
+		// Never give the inference key the console's access-token expiry.
+		now := time.Now()
+		delay := refreshDelay(k.Console, now)
+		if k.RetryAt > now.Unix() {
+			delay = min(int64(86400), k.RetryAt-now.Unix())
+		}
+		a.Metadata["refresh_token"] = k.Console.Refresh
+		a.Metadata["refresh_interval_seconds"] = delay
+		a.NextRefreshAfter = now.Add(time.Duration(delay) * time.Second)
+	}
+	return a
 }
 
 type login struct {
