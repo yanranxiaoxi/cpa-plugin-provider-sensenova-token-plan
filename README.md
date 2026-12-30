@@ -1,6 +1,8 @@
-[English](#) | [简体中文](./README.zh-Hans.md)
+[English](./README.md) | [简体中文](./README.zh-Hans.md)
 
 # SenseNova Token Plan Provider
+
+[GitHub Releases](https://github.com/yanranxiaoxi/cpa-plugin-provider-sensenova-token-plan/releases) · [GitLab Releases](https://gitlab.soraharu.com/XiaoXi/cpa-plugin-provider-sensenova-token-plan/-/releases)
 
 A native [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA) v8 plugin that connects the
 [SenseNova](https://platform.sensenova.cn/) (商汤日日新) Token Plan with an API key. China site only.
@@ -10,7 +12,7 @@ This is an unofficial plugin, not affiliated with SenseTime.
 
 ## Features
 
-| | |
+| Feature | Details |
 |---|---|
 | **Text and image models** | Chat with streaming and tool calls, plus image generation and editing |
 | **Live model catalogue** | Registers models flagged `tokenplan` in the official `/v1/models` |
@@ -23,7 +25,7 @@ You need CPA v8 with plugin support and its management panel, CPAMC.
 
 ### 1. Install
 
-Add the plugin registry to your CPA config, then install and enable `provider-sensenova-token-plan` from the plugin store:
+Back up the configuration and credentials. Merge the example into your existing `plugins` section, restart CPA, then install and enable `provider-sensenova-token-plan` in the CPAMC plugin store.
 
 ```yaml
 plugins:
@@ -35,8 +37,8 @@ plugins:
 <details>
 <summary>Install manually</summary>
 
-Download the package for your platform from [Releases](https://gitlab.soraharu.com/XiaoXi/cpa-plugin-provider-sensenova-token-plan/-/releases) and put the library in the
-matching plugin directory, for example `plugins/linux/amd64/provider-sensenova-token-plan.so` (`.dylib` on macOS,
+Download the ZIP for the CPA host OS and architecture from either release page above. Verify its SHA256 against `checksums.txt` on GitHub or `SHA256SUMS` on GitLab for that release. Extract only the library into the matching plugin directory, for example
+`plugins/linux/amd64/provider-sensenova-token-plan.so` (`.dylib` on macOS,
 `.dll` on Windows). Merge this into your config and restart CPA:
 
 ```yaml
@@ -52,20 +54,18 @@ plugins:
 | Channel | Platforms | Registry |
 |---|---|---|
 | Stable | Linux, macOS 12+, Windows; amd64 and arm64 | `https://cpa.registry.soraharu.com/registry.json` |
+| GitHub Releases | Linux, macOS 12+, Windows; amd64 and arm64 | `https://cpa.registry.soraharu.com/github/registry.json` |
 | Nightly | Linux amd64 | `https://cpa.registry.soraharu.com/nightly/registry.json` |
 
-Use one channel at a time. Linux builds need glibc 2.17 or later, so Alpine and other musl systems are not supported.
+Use one source for this plugin. To switch from the GitLab stable example, replace its URL with the GitHub or Nightly URL. The GitHub source resolves the latest stable release and is subject to GitHub API rate limits. Linux builds need glibc 2.17 or later, so Alpine and other musl systems are not supported.
 
 ### 2. Connect an account
 
-In CPAMC open **OAuth Login → SenseNova Token Plan**. This opens a form served by your own CPA; it is not
-third-party OAuth. Within 5 minutes, enter an existing
-[Token Plan API key](https://platform.sensenova.cn/console/keys).
+1. In CPAMC, open **OAuth Login → SenseNova Token Plan**. This is a CPA form, not SenseTime OAuth. Complete it within 5 minutes.
+2. Use [Manage API Key ↗](https://platform.sensenova.cn/console/keys) beside the input to create or select a **Token Plan** key on the China site, then enter the key on the original page.
+3. For inference only, uncheck the console link option. To see credits, leave it checked and provide the matching console username and password. The password goes to your CPA first; the plugin encrypts it before sending it to SenseTime.
 
-Linking the console to query credits is ticked by default and needs the account and password that own the
-key. Untick it to submit only the API key: models work, but credits are not shown.
-
-The form asks for the CPA management key in plain text, because the config file stores only a bcrypt hash.
+On your own HTTPS form, enter the **original CPA management key**, not the bcrypt hash from the config. It authenticates requests to CPA, not to the provider. Never enter it on the provider’s website.
 
 Copying the link, or running CPAMC and CPA at different addresses, requires the `CPA_ORIGIN` environment
 variable, for example `https://cpa.example.org`. A reverse proxy must forward `/v0/resource/plugins/` and
@@ -76,7 +76,7 @@ The account type is `sensenova-token-plan`. A new key creates a new credential, 
 ### 3. Check the result
 
 The account appears under **Auth Files**, where you can view its models and set aliases or exclusions.
-Refresh **Quota Management** to see the balance.
+If you linked the console, refresh **Quota Management** to see the credit balance.
 
 ## Models
 
@@ -118,7 +118,7 @@ CGO_ENABLED=1 go build -mod=readonly -trimpath -buildmode=c-shared \
 | Trigger | Published |
 |---|---|
 | Push to `main` | Nightly for Linux amd64; only the latest is kept |
-| `vX.Y.Z` tag | Stable packages for 6 platforms and a GitLab Release |
+| `vX.Y.Z` tag | Six platform ZIPs on GitLab, mirrored to GitHub Releases after tag verification |
 
 Both refresh the [plugin registry](https://gitlab.soraharu.com/XiaoXi/cpa-plugins-registry), which also documents how
 long older packages are kept.

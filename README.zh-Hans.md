@@ -1,6 +1,8 @@
-[English](./README.md) | [简体中文](#)
+[English](./README.md) | [简体中文](./README.zh-Hans.md)
 
 # SenseNova Token Plan Provider
+
+[GitHub Releases](https://github.com/yanranxiaoxi/cpa-plugin-provider-sensenova-token-plan/releases) · [GitLab Releases](https://gitlab.soraharu.com/XiaoXi/cpa-plugin-provider-sensenova-token-plan/-/releases)
 
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（CPA）v8 原生插件，通过 API Key 接入
 [商汤日日新 SenseNova](https://platform.sensenova.cn/) Token Plan，仅支持中国站。可选关联控制台以查询积分。
@@ -9,7 +11,7 @@
 
 ## 特性
 
-| | |
+| 功能 | 说明 |
 |---|---|
 | **文本与图片模型** | 对话支持流式输出与工具调用，另支持文生图和图片编辑 |
 | **动态模型目录** | 注册官方 `/v1/models` 中带 `tokenplan` 标记的模型 |
@@ -22,7 +24,7 @@
 
 ### 1. 安装
 
-在 CPA 配置中加入插件源，然后在插件商店安装并启用 `provider-sensenova-token-plan`：
+安装前备份配置和认证目录。将下方示例合并到已有的 `plugins` 配置中，重启 CPA，再从 CPAMC 插件商店安装并启用 `provider-sensenova-token-plan`。
 
 ```yaml
 plugins:
@@ -34,7 +36,7 @@ plugins:
 <details>
 <summary>手动安装</summary>
 
-从 [Releases](https://gitlab.soraharu.com/XiaoXi/cpa-plugin-provider-sensenova-token-plan/-/releases) 下载对应平台的安装包，将动态库放入相应的插件目录，例如
+从页首发布链接下载与 CPA 主机系统和架构匹配的 ZIP。按下载来源核对同版本的 SHA256：GitHub 提供 `checksums.txt`，GitLab 提供 `SHA256SUMS`。仅将解压后的动态库放入对应插件目录，例如
 `plugins/linux/amd64/provider-sensenova-token-plan.so`（macOS 为 `.dylib`，Windows 为 `.dll`）。合并以下配置并重启 CPA：
 
 ```yaml
@@ -50,18 +52,18 @@ plugins:
 | 通道 | 平台 | 插件源 |
 |---|---|---|
 | 正式版 | Linux、macOS 12+、Windows，amd64 与 arm64 | `https://cpa.registry.soraharu.com/registry.json` |
+| GitHub Releases | Linux、macOS 12+、Windows，amd64 与 arm64 | `https://cpa.registry.soraharu.com/github/registry.json` |
 | Nightly | Linux amd64 | `https://cpa.registry.soraharu.com/nightly/registry.json` |
 
-两个通道请二选一。Linux 包需要 glibc 2.17 及以上，不支持 Alpine 等 musl 系统。
+同一插件只选一个源。上例使用 GitLab 正式版；也可替换为 GitHub 源（通过 GitHub API 查询最新正式版，可能受速率限制）或 Nightly。Linux 包需要 glibc 2.17 及以上，不支持 Alpine 等 musl 系统。
 
 ### 2. 接入账号
 
-在 CPAMC 打开 **OAuth 登录 → SenseNova Token Plan**。打开的是由你自己的 CPA 提供的接入页，并非第三方 OAuth。
-请在 5 分钟内填写已有的 [Token Plan API Key](https://platform.sensenova.cn/console/keys)。
+1. 打开 **OAuth 登录 → SenseNova Token Plan**，在 5 分钟内完成接入。该入口打开 CPA 自己的表单，并非商汤 OAuth。
+2. 点击输入框旁的[管理 API Key ↗](https://platform.sensenova.cn/console/keys)，在商汤中国站创建或选择 **Token Plan** 密钥。回到原页填写密钥。
+3. 只需模型调用时，取消勾选「关联商汤控制台，查询积分」。如需查看积分，请保持勾选并填写同一账号的控制台用户名和密码。密码会先发送给你的 CPA，由插件加密后提交给商汤。
 
-「关联商汤控制台，查询积分」默认勾选，需要填写该 Key 所属的账号和密码。取消勾选则只提交 API Key，可以调用模型，但不显示积分。
-
-接入页需要填写 CPA 管理密钥明文，因为配置文件中只保存了 bcrypt 密文。
+在你控制的 HTTPS 接入页输入 **CPA 管理密钥原文**，不要填写配置中的 bcrypt 哈希。管理密钥用于验证 CPA 管理权限，不是服务商的 API Key；不要在服务商网站填写它。
 
 如需使用「复制链接」，或 CPAMC 与 CPA 不在同一地址，请设置环境变量 `CPA_ORIGIN`，例如 `https://cpa.example.org`。
 反向代理需转发 `/v0/resource/plugins/` 和 `/v8/management/`。修改环境变量后请重启 CPA。
@@ -70,7 +72,7 @@ plugins:
 
 ### 3. 确认结果
 
-账号会出现在**认证文件**中，可在此查看模型、设置别名和排除规则。在**额度管理**中刷新即可查看余额。
+账号会出现在**认证文件**中，可在此查看模型、设置别名和排除规则。已关联商汤控制台的账号可在**额度管理**中刷新余额。
 
 ## 模型
 
@@ -112,7 +114,7 @@ CGO_ENABLED=1 go build -mod=readonly -trimpath -buildmode=c-shared \
 | 触发 | 发布内容 |
 |---|---|
 | 推送 `main` | Linux amd64 Nightly，只保留最新一个 |
-| `vX.Y.Z` 标签 | 6 个平台的正式包，并创建 GitLab Release |
+| `vX.Y.Z` 标签 | 在 GitLab 发布 6 个平台的正式包，核对标签后同步到 GitHub Releases |
 
 两者都会刷新[插件注册表](https://gitlab.soraharu.com/XiaoXi/cpa-plugins-registry)，旧包的保留规则也见该仓库。
 
