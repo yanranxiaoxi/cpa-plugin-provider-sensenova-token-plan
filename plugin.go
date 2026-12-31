@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -89,11 +90,14 @@ func (s *service) dispatch(method string, raw []byte) (any, error) {
 	case abi.MethodAuthIdentifier, abi.MethodExecutorIdentifier, abi.MethodQuotaIdentifier:
 		return object{"identifier": provider, "identifiers": []string{provider}, "credential_providers": []string{provider}, "entries": []api.AuthProviderEntry{{Identifier: provider, Name: "SenseNova Token Plan", Logo: oauthLogoURL}}}, nil
 	case abi.MethodManagementRegister:
-		return object{"resources": []api.ResourceRoute{{Path: "connect"}}, "routes": []api.ManagementRoute{{Method: "POST", Path: "sensenova/connect"}}}, nil
+		return object{"resources": []api.ResourceRoute{{Path: "connect"}, {Path: "relink", Menu: "商汤 · 控制台授权", Description: "查看授权状态并重新关联控制台"}}, "routes": []api.ManagementRoute{{Method: "POST", Path: "sensenova/connect"}, {Method: "POST", Path: "sensenova/relink"}}}, nil
 	case abi.MethodManagementHandle:
 		var r api.ManagementRequest
 		if err := json.Unmarshal(raw, &r); err != nil {
 			return nil, err
+		}
+		if strings.HasSuffix(r.Path, "/relink") {
+			return s.relink(c, r), nil
 		}
 		return s.manage(c, r)
 	case abi.MethodAuthLoginStart:

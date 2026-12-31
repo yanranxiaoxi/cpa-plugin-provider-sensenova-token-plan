@@ -12,12 +12,14 @@ button:disabled{opacity:.55;cursor:wait}
 button.secondary{background:#eef0ff;color:#29308f}
 output{display:block;overflow-wrap:anywhere;color:#29308f}
 .key-row{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:2px 12px}
-.key-row a{margin-left:auto;color:#494ac4;font-size:14px;white-space:nowrap;text-underline-offset:3px}
-.key-row a:hover{color:#29308f}
-.key-row a:focus-visible{outline:2px solid #494ac4;outline-offset:3px;border-radius:2px}
+.key-row a{margin-left:auto}
+a{color:#494ac4;font-size:14px;white-space:nowrap;text-underline-offset:3px}
+a:hover{color:#29308f}
+a:focus-visible{outline:2px solid #494ac4;outline-offset:3px;border-radius:2px}
 </style>
 <main><small>CPA / 添加认证文件</small><h1>SenseNova Token Plan</h1>
 <p>这是 CPA 插件页面，并非商汤官网。请只在你控制的 CPA 服务器上操作。管理密钥仅用于本次管理请求。API Key 将保存在 CPA 认证文件中。</p>
+<p>已有认证文件？<a href="./relink" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">重新关联控制台 ↗</a>，无需重填 API Key。</p>
 <form id="form" autocomplete="off">
 <label>CPA 管理密钥<input required type="password" id="admin" autocomplete="off"></label>
 <div class="key-row">

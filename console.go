@@ -35,7 +35,7 @@ type grant struct {
 	Expires int64  `json:"expires_at"`
 }
 
-var errReauth = errors.New("商汤控制台授权已失效，请重新接入；模型密钥不受影响")
+var errReauth = errors.New("商汤控制台授权已失效，请从接入页选择「重新关联控制台」；模型密钥不受影响")
 var errUnauthorized = errors.New("商汤控制台会话已过期")
 
 type console struct{ transport http.RoundTripper }
@@ -147,7 +147,10 @@ func seal(ctx context.Context, h *http.Client, password string) (string, error) 
 
 func exchange(ctx context.Context, h *http.Client, fields url.Values) (*grant, error) {
 	fields.Set("client_id", "nova")
-	fields.Set("scope", scope)
+	// The console requests scopes during authorization, not on token rotation.
+	if fields.Get("grant_type") != "refresh_token" {
+		fields.Set("scope", scope)
+	}
 	code, _, data, err := request(ctx, h, issuer+"/oauth2/token", "application/x-www-form-urlencoded", []byte(fields.Encode()), "")
 	if err != nil {
 		return nil, err

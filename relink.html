@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>重新关联 SenseNova Token Plan 控制台</title>
+<style>
+body{font:16px/1.6 system-ui;color:#252939;background:#f4f5fa;margin:6vh auto;max-width:440px;padding:16px}
+main{padding:clamp(16px,5vw,28px);background:white;border-radius:20px;overflow-wrap:anywhere}
+h1{font-size:23px;margin:4px 0 12px}
+p,small{color:#555e76;font-size:14px}
+.notice{white-space:pre-line;background:#f4f5fa;border-radius:9px;padding:10px 12px}
+input,select,button{width:100%;box-sizing:border-box;border:1px solid #d6d8e4;border-radius:9px;font:inherit;padding:9px;margin:6px 0 16px}
+input[type=checkbox]{width:auto;margin:0 6px 0 0;accent-color:#494ac4}
+button{background:#494ac4;color:white;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+button.secondary{background:#eef0ff;color:#29308f}
+output{display:block;overflow-wrap:anywhere;color:#29308f}
+</style>
+<main>
+<small>CPA / SenseNova Token Plan</small>
+<h1>重新关联控制台</h1>
+<p>此页由 CPA 插件提供。请只在你控制的 CPA 服务器上操作。仅更新已有认证文件的控制台授权，不替换模型 API Key。</p>
+<form id="access" autocomplete="off">
+  <label>CPA 管理密钥<input required type="password" id="admin" autocomplete="off"></label>
+  <button type="submit">查看认证文件</button>
+</form>
+<form id="login" hidden autocomplete="off">
+  <label>认证文件<select id="file" required></select></label>
+  <p class="notice" id="status" hidden aria-live="polite"></p>
+  <section id="credentials" hidden>
+    <p>账号和密码将经 CPA 提交到控制台，插件仅保存授权令牌，不保存密码。令牌权限可能不限于查询积分。插件无法自动核实 API Key 与账号的归属，请确认后再继续。</p>
+    <label>商汤控制台用户名<input required id="account" autocomplete="off" maxlength="256"></label>
+    <label>控制台密码<input required type="password" id="pass" autocomplete="off" maxlength="1024"></label>
+    <label><input required type="checkbox" id="confirm">我确认这是所选认证文件对应的控制台账号。</label>
+    <button type="submit">重新关联控制台</button>
+  </section>
+</form>
+<button type="button" class="secondary" id="reset" hidden>返回并清除本次输入</button>
+<output id="msg" aria-live="polite"></output>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const id = 'provider-sensenova-token-plan';
+const base = location.pathname.split('/v0/resource/')[0] + '/v8/management/';
+const warning = isSecureContext ? '' : '当前是 HTTP 连接，认证信息会明文传输。请改用 HTTPS，或仅在可信内网中操作。';
+let headers, files, busy = false;
+function clearPage(message = warning) {
+  headers = null;
+  files = [];
+  for (const form of document.forms) form.reset();
+  el('file').replaceChildren();
+  el('status').textContent = '';
+  el('status').hidden = el('credentials').hidden = true;
+  el('access').hidden = false;
+  el('login').hidden = el('reset').hidden = true;
+
+  el('msg').textContent = message;
+}
+function showFile() {
+  for (const key of ['account','pass']) el(key).value = '';
+  el('confirm').checked = false;
+  const item = files[el('file').selectedIndex - 1];
+  el('credentials').hidden = el('status').hidden = !item;
+  el('msg').textContent = warning;
+  if (!item) { el('status').textContent = ''; return; }
+  const expiry = item.expires > 0 ? new Date(item.expires * 1000).toLocaleString() : '未知';
+  const lines = [item.name, item.note, '控制台状态：' + item.status, '令牌到期时间：' + expiry];
+
+  el('status').textContent = lines.filter(Boolean).join('\n');
+}
+async function post(body) {
+  const res = await fetch(base + 'plugin-routes/' + id + '/sensenova/relink', {
+    method: 'POST', headers, body: JSON.stringify(body), redirect: 'error', cache: 'no-store', mode: 'same-origin'
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) throw Error(data?.message || '操作失败，请返回并重新获取文件列表。');
+  return data;
+}
+async function run(event, action) {
+  event.preventDefault();
+  if (busy) return;
+  busy = true;
+  el('msg').textContent = '正在处理，请勿重复提交…';
+  for (const node of document.querySelectorAll('button,select')) node.disabled = true;
+  try {
+    await action();
+  } catch (err) {
+    const message = err instanceof TypeError ? '网络请求失败，请检查连接。' : err.message;
+    if (!el('access').hidden) clearPage(message);
+    else el('msg').textContent = message;
+  } finally {
+    for (const node of document.querySelectorAll('button,select')) node.disabled = false;
+    busy = false;
+  }
+}
+el('access').onsubmit = event => run(event, async () => {
+  const admin = el('admin').value.trim();
+  el('admin').value = '';
+  if (!admin) throw Error('请填写 CPA 管理密钥。');
+  headers = {Authorization:'Bearer ' + admin,'Content-Type':'application/json'};
+  const res = await fetch(base + 'plugins', {headers, redirect:'error', cache:'no-store', mode:'same-origin'});
+  if (!res.ok) throw Error('管理认证失败，请核对 CPA 管理密钥。');
+  const plugin = (await res.json()).plugins.find(p => p.id === id && p.effective_enabled);
+  if (!plugin) throw Error('插件未启用。');
+  headers['X-CPA-Plugin-Generation'] = String(plugin.runtime_generation);
+  if (plugin.artifact_sha256) headers['X-CPA-Plugin-SHA256'] = plugin.artifact_sha256;
+  files = (await post({action:'list'})).files;
+  if (!files?.length) return clearPage('没有可重新关联的认证文件，请先在 CPAMC 接入账号。');
+  el('file').add(new Option('请选择认证文件',''));
+  for (const f of files) el('file').add(new Option([f.name,f.note].filter(Boolean).join(' · '),f.index));
+  el('access').hidden = true;
+  el('login').hidden = el('reset').hidden = false;
+  showFile();
+  el('file').focus();
+});
+el('file').onchange = showFile;
+function finish(data) {
+  const message = data.message || '控制台已重新关联。';
+  clearPage(message.includes('刷新额度') ? message : message + ' 请返回 CPAMC 刷新额度。');
+  el('access').hidden = true;
+}
+el('login').onsubmit = event => run(event, async () => {
+  const item = files[el('file').selectedIndex - 1];
+  if (!item || !el('confirm').checked) throw Error('请选择文件并确认账号。');
+  const password = el('pass').value;
+  el('pass').value = '';
+  const data = await post({action:'login',index:item.index,revision:item.revision,account:el('account').value.trim(),password});
+
+  finish(data);
+});
+el('reset').onclick = () => clearPage();
+window.addEventListener('pagehide', () => clearPage());
+clearPage();
+</script>
+</html>

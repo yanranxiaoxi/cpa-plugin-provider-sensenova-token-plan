@@ -94,10 +94,16 @@ If you linked the console, refresh **Quota Management** to see the credit balanc
 
 - Quota is queried when you open or refresh the quota page; there is no background polling. It is shared by the whole account, so do not add up several keys.
 - Restart CPA after upgrading. Linked console grants support automatic renewal up to two minutes before expiry, individual refresh and bulk refresh. API-key-only accounts do not require console renewal.
-- A failed console renewal leaves inference available. CPA may report the primary credential as refreshed; check quota separately. Temporary failures retry after five minutes; re-link revoked grants using the original key. The top-level `refresh_token` mirrors the console refresh token; keep the whole file private.
+- A failed console renewal leaves inference available. CPA may report the primary credential as refreshed; check quota separately. Temporary failures retry after five minutes; reconnect revoked grants using the page below. The top-level `refresh_token` mirrors the console refresh token; keep the whole file private.
 - `sensenova-*-flash-lite` models use the Flash-Lite pool first and then the general pool. Other models use only the general pool. An HTTP 429 cools down the affected model group.
 - With the console linked, the cooldown follows the pool's `reset_at`. Otherwise it uses `Retry-After` or CPA's own backoff.
 - If quota is unavailable, inference still works.
+
+## Reconnect the console
+
+Back up the auth directory. Open `/v0/resource/plugins/provider-sensenova-token-plan/relink` on your trusted CPA host over HTTPS, or follow the reconnect link on the setup page. Enter the CPA management key, choose an enabled file, check its note and expiry, then sign in to the original console account. No model API key is required. Do not edit the file concurrently. Reload the list if it changes. Refresh quota in CPAMC after success.
+
+Try refreshing quota first for an expired access token. Reconnect if the grant was rejected. A quota read must succeed and conflicting subject identifiers are rejected. Check ownership manually: the plugin cannot prove the key belongs to the account.
 
 ## Security
 
