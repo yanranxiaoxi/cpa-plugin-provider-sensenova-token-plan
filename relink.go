@@ -81,7 +81,7 @@ func (s *service) saveLink(c client, index, revision string, apply func(credenti
 }
 func (s *service) relink(c client, r api.ManagementRequest) api.ManagementResponse {
 	if r.Method == http.MethodGet {
-		return api.ManagementResponse{StatusCode: 200, Body: relinkPage, Headers: http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}, "Referrer-Policy": {"no-referrer"}, "Content-Security-Policy": {"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"}}}
+		return api.ManagementResponse{StatusCode: 200, Body: relinkPage, Headers: http.Header{"Content-Type": {"text/html; charset=utf-8"}, "Cache-Control": {"no-store"}, "Referrer-Policy": {"no-referrer"}, "Content-Security-Policy": {"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"}}}
 	}
 	var in relinkInput
 	if r.Method != "POST" || !strings.HasSuffix(r.Path, "/sensenova/relink") || len(r.Body) > 8192 || json.Unmarshal(r.Body, &in) != nil {
