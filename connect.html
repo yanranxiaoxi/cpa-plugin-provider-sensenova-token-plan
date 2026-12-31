@@ -16,6 +16,10 @@ output{display:block;overflow-wrap:anywhere;color:#29308f}
 a{color:#494ac4;font-size:14px;white-space:nowrap;text-underline-offset:3px}
 a:hover{color:#29308f}
 a:focus-visible{outline:2px solid #494ac4;outline-offset:3px;border-radius:2px}
+.remember{display:block;margin:0 0 16px}
+.remember label{display:flex;align-items:baseline;font-weight:500}
+.remember small{display:block;margin:4px 0 0 19px}
+.remember input{flex:none}
 </style>
 <main><small>CPA / 添加认证文件</small><h1>SenseNova Token Plan</h1>
 <p>这是 CPA 插件页面，并非商汤官网。请只在你控制的 CPA 服务器上操作。管理密钥仅用于本次管理请求。API Key 将保存在 CPA 认证文件中。</p>
@@ -29,9 +33,15 @@ a:focus-visible{outline:2px solid #494ac4;outline-offset:3px;border-radius:2px}
 <input required type="password" id="key" placeholder="sk-…" autocomplete="off">
 <label><input type="checkbox" id="quota" checked aria-controls="extra">关联商汤控制台，查询积分</label>
 <section id="extra">
-<p class="notice">不查询积分可取消勾选，仅用 API Key 接入。请确认账号与 API Key 对应。账号和密码会先发给 CPA，再由插件向商汤授权。插件不保存密码，认证文件会保存可续期的控制台令牌，权限可能不限于查额度。</p>
+<p class="notice">不查询积分可取消勾选，仅用 API Key 接入。请确认账号与 API Key 对应。账号和密码会先发给 CPA，再由插件向商汤授权。认证文件会保存可续期的控制台令牌，权限可能不限于查额度。</p>
 <label>商汤控制台用户名<input id="user" required autocomplete="off"></label>
-<label>商汤控制台密码<input type="password" id="pass" required autocomplete="off"></label></section>
+<label>商汤控制台密码<input type="password" id="pass" required autocomplete="off"></label>
+<div class="remember">
+  <label><input id="savePassword" type="checkbox" autocomplete="off" aria-describedby="saveHint">保存控制台账号和密码，失效时自动重新授权</label>
+  <small id="saveHint">账号和密码将以明文写入 CPA 认证文件，能读取文件或备份的人也能看到密码。默认不保存密码。</small>
+  <small>优先使用刷新令牌续期。自动登录失败后会清除保存的密码，请手动重新关联。</small>
+</div>
+</section>
 <button type="submit">验证并接入</button>
 </form>
 <output id="msg" aria-live="polite"></output>
@@ -44,7 +54,10 @@ const id='provider-sensenova-token-plan';
 if(!state){form.hidden=true;msg.textContent='链接已失效，请从 CPAMC 重新发起接入。'}
 else if(!isSecureContext){msg.textContent='当前是 HTTP 连接，认证信息会明文传输。请改用 HTTPS，或仅在可信内网中操作。';}
 const quota=document.querySelector('#quota'),extra=document.querySelector('#extra'),user=document.querySelector('#user'),pass=document.querySelector('#pass');
+const savePassword=document.querySelector('#savePassword');
 function syncQuota(){
+  savePassword.disabled=!quota.checked;
+  if(!quota.checked) savePassword.checked=false;
   extra.hidden = !quota.checked;
   user.required = pass.required = quota.checked;
   user.disabled = pass.disabled = !quota.checked;
@@ -62,7 +75,7 @@ try{
  if(!p)throw Error('插件未启用');
  headers['X-CPA-Plugin-Generation']=String(p.runtime_generation);
  if(p.artifact_sha256)headers['X-CPA-Plugin-SHA256']=p.artifact_sha256;
- const r=await fetch(base+'plugin-routes/'+id+'/sensenova/connect',{method:'POST',headers,redirect:'error',body:JSON.stringify({state,key:document.querySelector('#key').value.trim(),...(quota.checked?{username:user.value.trim(),password:pass.value}:{})})});
+ const r=await fetch(base+'plugin-routes/'+id+'/sensenova/connect',{method:'POST',headers,redirect:'error',body:JSON.stringify({state,key:document.querySelector('#key').value.trim(),...(quota.checked?{save_password:savePassword.checked,username:user.value.trim(),password:pass.value}:{})})});
  const data=await r.json();if(!r.ok)throw Error(data.message||'接入失败');
  form.reset();form.hidden=true;msg.textContent='验证成功，请返回 CPAMC 等待保存认证文件。';
 }catch(err){msg.textContent=err.message;form.querySelector('button').disabled=false;}finally{pass.value='';document.querySelector('#admin').value='';}};

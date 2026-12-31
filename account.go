@@ -318,11 +318,13 @@ func (s *service) quota(c client, k credential, index string) (api.QuotaFetchRes
 	if k.Disabled {
 		return empty, errors.New("凭据已禁用")
 	}
-	if k.Console.Expires > time.Now().Unix()+120 {
+	rejected := false
+	if k.Console.Expires > time.Now().Unix()+120 || k.Console.Refresh == "" && k.Console.Expires > time.Now().Unix() {
 		q, err := s.console.readQuota(k.Console)
 		if !errors.Is(err, errUnauthorized) {
 			return q, err
 		}
+		rejected = true
 	}
 	// Read the latest file under the lock so parallel checks never reuse a rotated token.
 	s.quotaMu.Lock()
@@ -341,8 +343,13 @@ func (s *service) quota(c client, k credential, index string) (api.QuotaFetchRes
 	if current.Name == "" {
 		return empty, errors.New("商汤认证文件缺少文件名，未执行续期")
 	}
-	next, err := s.rotate(latest)
+	next, err := s.rotate(latest, rejected && latest.Console.Access == k.Console.Access)
 	if err != nil {
+		if errors.Is(err, errAutoStopped) && latest.Login.active() {
+			if c.call(abi.MethodHostAuthSave, object{"name": current.Name, "json": json.RawMessage(stoppedLogin(current.JSON))}, nil) != nil {
+				return empty, errors.New("自动重登失败且无法保存停用状态，请手动重新关联控制台")
+			}
+		}
 		return empty, err
 	}
 	raw, err := updatedGrant(current.JSON, next)

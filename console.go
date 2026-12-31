@@ -28,7 +28,7 @@ const (
 	scope         = "openid offline offline_access"
 )
 
-// Console grants are independent of the inference key. Never store the password.
+// Console grants are independent of the inference key and explicit password opt-in.
 type grant struct {
 	Access  string `json:"access_token"`
 	Refresh string `json:"refresh_token"`
@@ -164,7 +164,7 @@ func exchange(ctx context.Context, h *http.Client, fields url.Values) (*grant, e
 	if json.Unmarshal(data, &out) != nil {
 		return nil, errors.New("无效的商汤授权响应")
 	}
-	if out.Error == "invalid_grant" {
+	if code == http.StatusBadRequest && out.Error == "invalid_grant" {
 		return nil, errReauth
 	}
 	if code != 200 || out.Access == "" {

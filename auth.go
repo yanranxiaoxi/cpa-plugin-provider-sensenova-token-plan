@@ -21,16 +21,17 @@ import (
 var page []byte
 
 type credential struct {
-	Note          string `json:"note,omitempty"`
-	Type          string `json:"type"`
-	Console       *grant `json:"quota_auth,omitempty"`
-	RetryAt       int64  `json:"quota_retry_at,omitempty"`
-	OAuthProvider string `json:"oauth_provider"`
-	AuthKind      string `json:"auth_kind"`
-	Key           string `json:"api_key"`
-	Disabled      bool   `json:"disabled,omitempty"`
-	Proxy         string `json:"proxy_url,omitempty"`
-	Prefix        string `json:"prefix,omitempty"`
+	Note          string        `json:"note,omitempty"`
+	Type          string        `json:"type"`
+	Console       *grant        `json:"quota_auth,omitempty"`
+	Login         *consoleLogin `json:"console_login,omitempty"`
+	RetryAt       int64         `json:"quota_retry_at,omitempty"`
+	OAuthProvider string        `json:"oauth_provider"`
+	AuthKind      string        `json:"auth_kind"`
+	Key           string        `json:"api_key"`
+	Disabled      bool          `json:"disabled,omitempty"`
+	Proxy         string        `json:"proxy_url,omitempty"`
+	Prefix        string        `json:"prefix,omitempty"`
 }
 
 func parse(raw []byte) (credential, error) {
@@ -47,15 +48,19 @@ func (k credential) id() string {
 func (k credential) auth(raw []byte, name string) api.AuthData {
 	id := k.id()
 	a := api.AuthData{ID: id, Provider: provider, FileName: cmp.Or(name, id+".json"), Label: "SenseNova · " + id[len(id)-6:], StorageJSON: raw, ProxyURL: k.Proxy, Prefix: k.Prefix, Disabled: k.Disabled, Attributes: map[string]string{"auth_provider": provider}, Metadata: object{"note": k.Note, "auth_kind": "oauth"}}
-	if k.Console != nil && k.Console.Refresh != "" && !k.Disabled {
+	if k.Console != nil && (k.Console.Refresh != "" || k.Login.active()) && !k.Disabled {
 		// CPA selects bulk refresh by metadata, and schedules by interval.
 		// Never give the inference key the console's access-token expiry.
 		now := time.Now()
 		delay := refreshDelay(k.Console, now)
+		if k.Console.Refresh == "" {
+			delay = max(int64(1), min(int64(86400), k.Console.Expires-now.Unix()))
+		} else {
+			a.Metadata["refresh_token"] = k.Console.Refresh
+		}
 		if k.RetryAt > now.Unix() {
 			delay = min(int64(86400), k.RetryAt-now.Unix())
 		}
-		a.Metadata["refresh_token"] = k.Console.Refresh
 		a.Metadata["refresh_interval_seconds"] = delay
 		a.NextRefreshAfter = now.Add(time.Duration(delay) * time.Second)
 	}
@@ -124,10 +129,11 @@ func (s *service) manage(c client, r api.ManagementRequest) (any, error) {
 		return result(400, "请求无效"), nil
 	}
 	var in struct {
-		State    string
-		Key      string
-		Username string
-		Password string
+		State        string
+		Key          string
+		Username     string
+		Password     string
+		SavePassword bool `json:"save_password"`
 	}
 	if !strings.HasSuffix(r.Path, "/sensenova/connect") || json.Unmarshal(r.Body, &in) != nil || len(in.Key) > 1024 || !strings.HasPrefix(in.Key, "sk-") || strings.ContainsAny(in.Key, "\r\n ") {
 		return result(400, "请检查 API Key"), nil
@@ -139,7 +145,7 @@ func (s *service) manage(c client, r api.ManagementRequest) (any, error) {
 		return result(409, "接入已处理或超时"), nil
 	}
 	in.Username = strings.TrimSpace(in.Username)
-	if (in.Username == "") != (in.Password == "") || len(in.Username) > 256 || len(in.Password) > 1024 {
+	if (in.Username == "") != (in.Password == "") || (in.SavePassword && in.Username == "") || len(in.Username) > 256 || strings.ContainsAny(in.Username, "\r\n") || len(in.Password) > 1024 {
 		s.mu.Unlock()
 		return result(400, "控制台账号和密码须一起填写"), nil
 	}
@@ -155,6 +161,7 @@ func (s *service) manage(c client, r api.ManagementRequest) (any, error) {
 	k := credential{Type: provider, AuthKind: "oauth", OAuthProvider: provider, Key: in.Key}
 	_, err := c.models(k)
 	if err == nil && in.Username != "" {
+		login := optedIn(in.SavePassword, in.Username, in.Password)
 		g, loginErr := s.console.login(in.Username, in.Password)
 		in.Password = ""
 		if loginErr == nil {
@@ -167,6 +174,7 @@ func (s *service) manage(c client, r api.ManagementRequest) (any, error) {
 			return result(422, loginErr.Error()), nil
 		}
 		k.Console = g
+		k.Login = login
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

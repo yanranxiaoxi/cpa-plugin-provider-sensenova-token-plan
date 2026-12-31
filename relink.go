@@ -21,7 +21,10 @@ var relinkPage []byte
 var revisionKey = []byte(rand.Text())
 var errChanged = errors.New("认证文件已变更、停用或不可用，请重新加载列表")
 
-type relinkInput struct{ Action, Index, Revision, Account, Password, Code, State string }
+type relinkInput struct {
+	Action, Index, Revision, Account, Password, Code, State string
+	SavePassword                                            bool `json:"save_password"`
+}
 
 // An opaque, process-local revision binds the selection to the original file.
 func linkRevision(f api.HostAuthGetResponse) string {
@@ -104,11 +107,7 @@ func (s *service) relink(c client, r api.ManagementRequest) api.ManagementRespon
 				continue
 			}
 			status, expiry := linkStatus(k, file.JSON)
-			var legacy struct {
-				Password json.RawMessage `json:"password"`
-			}
-			_ = json.Unmarshal(file.JSON, &legacy)
-			files = append(files, object{"index": f.AuthIndex, "revision": linkRevision(file), "name": file.Name, "note": k.Note, "status": status, "expires": expiry, "legacy_password": len(legacy.Password) > 0})
+			files = append(files, object{"index": f.AuthIndex, "revision": linkRevision(file), "name": file.Name, "note": k.Note, "status": status, "expires": expiry, "saved_password": k.Login.active()})
 		}
 		return resultJSON(200, object{"files": files})
 	}
@@ -131,7 +130,10 @@ func linkStatus(k credential, raw []byte) (string, int64) {
 		Error string `json:"quota_refresh_error"`
 	}
 	_ = json.Unmarshal(raw, &state)
-	if state.Error != "" && strings.Contains(state.Error, "已失效") || k.Console.Refresh == "" {
+	if state.Error == errAutoStopped.Error() {
+		return "自动重新授权已停止，请手动重新关联", exp
+	}
+	if state.Error != "" && strings.Contains(state.Error, "已失效") || (k.Console.Refresh == "" && !k.Login.active()) {
 		return "授权失效，请重新关联", exp
 	}
 	if state.Error != "" {
@@ -146,7 +148,12 @@ func linkSaved(raw []byte, doc map[string]json.RawMessage) bool {
 	k, e := parse(raw)
 	var g grant
 	var key string
-	return e == nil && k.Console != nil && json.Unmarshal(doc["api_key"], &key) == nil && key == k.Key && json.Unmarshal(doc["quota_auth"], &g) == nil && *k.Console == g
+	var expected *consoleLogin
+	if data, ok := doc["console_login"]; ok && json.Unmarshal(data, &expected) != nil {
+		return false
+	}
+	same := k.Login == nil && expected == nil || k.Login != nil && expected != nil && *k.Login == *expected
+	return e == nil && same && k.Console != nil && json.Unmarshal(doc["api_key"], &key) == nil && key == k.Key && json.Unmarshal(doc["quota_auth"], &g) == nil && *k.Console == g
 }
 func (s *service) relinkLogin(c client, in relinkInput) api.ManagementResponse {
 	if in.Action != "login" {
@@ -163,6 +170,7 @@ func (s *service) relinkLogin(c client, in relinkInput) api.ManagementResponse {
 	}
 	s.lastAttempt = time.Now()
 	s.mu.Unlock()
+	login := optedIn(in.SavePassword, strings.TrimSpace(in.Account), in.Password)
 	g, e := s.console.login(strings.TrimSpace(in.Account), in.Password)
 	in.Password = ""
 	if e != nil {
@@ -171,12 +179,12 @@ func (s *service) relinkLogin(c client, in relinkInput) api.ManagementResponse {
 	if _, e = s.console.readQuota(g); e != nil {
 		return result(422, "新授权不能查询积分，未更改原凭据")
 	}
-	if e = s.replaceGrant(c, in.Index, in.Revision, k, g); e != nil {
+	if e = s.replaceGrant(c, in.Index, in.Revision, k, g, login); e != nil {
 		return result(409, e.Error())
 	}
 	return result(200, "控制台已重新关联，请返回 CPAMC 刷新额度。")
 }
-func (s *service) replaceGrant(c client, index, revision string, k credential, g *grant) error {
+func (s *service) replaceGrant(c client, index, revision string, k credential, g *grant, login *consoleLogin) error {
 	if g == nil || g.Access == "" || g.Refresh == "" || g.Expires <= time.Now().Unix() {
 		return errors.New("新授权无效")
 	}
@@ -195,6 +203,11 @@ func (s *service) replaceGrant(c client, index, revision string, k credential, g
 		doc["refresh_interval_seconds"], _ = json.Marshal(refreshDelay(g, time.Now()))
 		delete(doc, "quota_refresh_error")
 		delete(doc, "quota_retry_at")
+		delete(doc, "password")
+		delete(doc, "console_login")
+		if login.active() {
+			doc["console_login"], _ = json.Marshal(login)
+		}
 		return nil
 	})
 }

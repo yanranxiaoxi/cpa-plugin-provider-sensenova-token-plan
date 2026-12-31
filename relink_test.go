@@ -76,10 +76,10 @@ func TestRelinkIsolation(t *testing.T) {
 	k, _ := parse(f.JSON)
 	rev := linkRevision(f)
 	g := &grant{Access: "renewed", Refresh: "renewed-r", Expires: time.Now().Unix() + 3600}
-	if err := s.replaceGrant(c, "slot", rev, k, g); err != nil {
+	if err := s.replaceGrant(c, "slot", rev, k, g, nil); err != nil {
 		t.Fatal(err)
 	}
-	if s.replaceGrant(c, "slot", rev, k, g) == nil || saved != 1 {
+	if s.replaceGrant(c, "slot", rev, k, g, nil) == nil || saved != 1 {
 		t.Fatal("stale snapshot accepted")
 	}
 	var fields object
@@ -92,7 +92,7 @@ func TestRelinkIsolation(t *testing.T) {
 	}
 	k.Console.Access = subject("old")
 	g.Access = subject("new")
-	if s.replaceGrant(c, "slot", linkRevision(f), k, g) == nil || saved != 1 {
+	if s.replaceGrant(c, "slot", linkRevision(f), k, g, nil) == nil || saved != 1 {
 		t.Fatal("account switch accepted")
 	}
 }

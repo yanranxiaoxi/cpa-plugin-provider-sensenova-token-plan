@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	abi "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	api "github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
@@ -18,7 +19,7 @@ type rotation struct {
 }
 
 // Caller holds quotaMu. Keep a bounded replay window for stale snapshots.
-func (s *service) rotate(k credential) (*grant, error) {
+func (s *service) rotate(k credential, rejected bool) (*grant, error) {
 	if s.rotations == nil {
 		s.rotations = make(map[[32]byte]rotation)
 	}
@@ -29,13 +30,23 @@ func (s *service) rotate(k credential) (*grant, error) {
 		}
 	}
 	key := sha256.Sum256([]byte(k.Key + "\x00" + k.Console.Refresh + "\x00" + k.Console.Access))
+	if k.Console.Refresh == "" && !rejected && k.Console.Expires > now.Unix() {
+		return k.Console, nil
+	}
 	if v, ok := s.rotations[key]; ok {
 		return v.next, v.err
 	}
 	next, err := s.console.renew(k.Console)
+	if k.Login.active() && (errors.Is(err, errReauth) || k.Console.Refresh == "" && (rejected || k.Console.Expires <= now.Unix())) {
+		next, err = s.reauthorize(k)
+	}
 	ttl := 2 * time.Minute
 	if err != nil {
 		ttl = 15 * time.Second
+		if errors.Is(err, errAutoStopped) {
+			// Keep the failure latched even if CPA could not persist the opt-out.
+			ttl = 24 * time.Hour
+		}
 	} else {
 		// A delayed request for generation N must not roll N+2 back to N+1.
 		for id, v := range s.rotations {
@@ -86,14 +97,51 @@ func (s *service) refreshConsole(r api.AuthRefreshRequest, k credential) (api.Au
 	}
 	s.quotaMu.Lock()
 	defer s.quotaMu.Unlock()
-	next, err := s.rotate(k)
 	raw := r.StorageJSON
-	if err == nil {
+	// A queued refresh must not undo a later opt-out or use stale credentials.
+	var next *grant
+	var err error
+	if k.Login.active() && s.host != nil {
+		var list struct {
+			Files []api.HostAuthFileEntry `json:"files"`
+		}
+		c := client{host: s.host}
+		if r.AuthID != "" {
+			_ = c.call(abi.MethodHostAuthList, object{}, &list)
+		}
+		var index string
+		for _, f := range list.Files {
+			if f.ID == r.AuthID && !f.Disabled && (f.Provider == provider || f.Type == provider) {
+				index = f.AuthIndex
+				break
+			}
+		}
+		current, f, e := readLink(c, index, "")
+		if e != nil || current.Key != k.Key || current.Console == nil {
+			// Do not authorize on a snapshot that cannot be reconciled. A failed
+			// refresh RPC would also penalize the still-valid inference key.
+			err = errChanged
+		} else {
+			if *current.Console != *k.Console || !current.Login.active() || *current.Login != *k.Login {
+				// Another caller or a manual re-link already changed this grant.
+				next = current.Console
+			}
+			k, raw = current, f.JSON
+		}
+	}
+	if err == nil && next == nil {
+		next, err = s.rotate(k, false)
+	}
+	if err == nil && next != k.Console {
 		raw, err = updatedGrant(raw, next)
 		if err == nil {
 			k.Console = next
 			k.RetryAt = 0
 		}
+	}
+	if errors.Is(err, errAutoStopped) {
+		raw = stoppedLogin(raw)
+		k.Login = nil
 	}
 	// Leave filename resolution to CPA (users can rename their files).
 	a := k.auth(raw, "")
@@ -105,7 +153,7 @@ func (s *service) refreshConsole(r api.AuthRefreshRequest, k credential) (api.Au
 		// A failed refresh RPC marks the entire credential unavailable on CPA.
 		// Keep inference active and report the auxiliary failure through quota.
 		retry := 5 * time.Minute
-		if errors.Is(err, errReauth) || k.Console.Refresh == "" {
+		if errors.Is(err, errReauth) || errors.Is(err, errAutoStopped) || (k.Console.Refresh == "" && !k.Login.active()) {
 			retry = 24 * time.Hour
 		}
 		a.Metadata["quota_refresh_error"] = err.Error()

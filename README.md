@@ -79,6 +79,12 @@ variable, for example `https://cpa.example.org`. A reverse proxy must forward `/
 
 The account type is `sensenova-token-plan`. A new key creates a new credential, so disable the old one yourself.
 
+**Optional automatic sign-in (off by default).** If you opt in, the CPA credential file stores the console account and password in plain text, not the CPA management key or verification codes. Use HTTPS and restrict access to the file, exports and backups. Legacy files do not opt in automatically.
+
+For existing accounts, choose **OAuth Login → setup page → reconnect console**. Select the original file; no model API key is needed. Reconnect successfully with the option checked to enable it, or unchecked to remove the saved password. There is no separate sidebar entry.
+
+The refresh token takes priority. Only an invalid grant or an expired session without a refresh token can trigger password sign-in. Network errors and rate limits do not trigger it. If automatic sign-in fails, the saved credentials are removed. Reconnect manually.
+
 ### 3. Check the result
 
 The account appears under **Auth Files**, where you can view its models and set aliases or exclusions.
@@ -109,7 +115,7 @@ Try refreshing quota first for an expired access token. Reconnect if the grant w
 
 - Credential files grant access to your account. Restrict who can read them and the management panel, and never commit, share or log them.
 - Do not share sign-in links. Use HTTPS when CPA is reachable from a public network.
-- The console password is encrypted with SenseTime's public key, submitted once and never stored. The console access and refresh tokens are stored, and may grant more than quota access.
+- The console password is encrypted with SenseTime's public key, but this does not encrypt the optional copy in the CPA credential file. The console access and refresh tokens are stored, and may grant more than quota access.
 - Plain HTTP exposes the key and password. Use it only on a trusted internal network.
 - If the console authorisation is revoked or a captcha is required, connect again. Password submission is limited to once per minute.
 - The plugin cannot prove that the API key and console account belong together; check this yourself.

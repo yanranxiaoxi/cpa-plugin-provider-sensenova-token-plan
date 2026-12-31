@@ -16,6 +16,10 @@ button{background:#494ac4;color:white;cursor:pointer}
 button:disabled{opacity:.55;cursor:wait}
 button.secondary{background:#eef0ff;color:#29308f}
 output{display:block;overflow-wrap:anywhere;color:#29308f}
+.remember{display:block;margin:0 0 16px}
+.remember label{display:flex;align-items:baseline;font-weight:500}
+.remember small{display:block;margin:4px 0 0 19px}
+.remember input{flex:none}
 </style>
 <main>
 <small>CPA / SenseNova Token Plan</small>
@@ -29,9 +33,14 @@ output{display:block;overflow-wrap:anywhere;color:#29308f}
   <label>认证文件<select id="file" required></select></label>
   <p class="notice" id="status" hidden aria-live="polite"></p>
   <section id="credentials" hidden>
-    <p>账号和密码将经 CPA 提交到控制台，插件仅保存授权令牌，不保存密码。令牌权限可能不限于查询积分。插件无法自动核实 API Key 与账号的归属，请确认后再继续。</p>
+    <p>账号和密码将经 CPA 提交到控制台，插件会保存授权令牌。令牌权限可能不限于查询积分。插件无法自动核实 API Key 与账号的归属，请确认后再继续。</p>
     <label>商汤控制台用户名<input required id="account" autocomplete="off" maxlength="256"></label>
     <label>控制台密码<input required type="password" id="pass" autocomplete="off" maxlength="1024"></label>
+<div class="remember">
+  <label><input id="savePassword" type="checkbox" autocomplete="off" aria-describedby="saveHint">保存控制台账号和密码，失效时自动重新授权</label>
+  <small id="saveHint">账号和密码将以明文写入 CPA 认证文件，能读取文件或备份的人也能看到密码。不勾选并成功重联后，将清除该文件中已保存的控制台密码。</small>
+  <small>优先使用刷新令牌续期。自动登录失败后会清除保存的密码，请手动重新关联。</small>
+</div>
     <label><input required type="checkbox" id="confirm">我确认这是所选认证文件对应的控制台账号。</label>
     <button type="submit">重新关联控制台</button>
   </section>
@@ -60,6 +69,7 @@ function clearPage(message = warning) {
 function showFile() {
   for (const key of ['account','pass']) el(key).value = '';
   el('confirm').checked = false;
+  el('savePassword').checked = false;
   const item = files[el('file').selectedIndex - 1];
   el('credentials').hidden = el('status').hidden = !item;
   el('msg').textContent = warning;
@@ -67,6 +77,7 @@ function showFile() {
   const expiry = item.expires > 0 ? new Date(item.expires * 1000).toLocaleString() : '未知';
   const lines = [item.name, item.note, '控制台状态：' + item.status, '令牌到期时间：' + expiry];
 
+  lines.push(item.saved_password ? '此文件已保存控制台密码。' : '未启用密码自动重登。');
   el('status').textContent = lines.filter(Boolean).join('\n');
 }
 async function post(body) {
@@ -125,7 +136,7 @@ el('login').onsubmit = event => run(event, async () => {
   if (!item || !el('confirm').checked) throw Error('请选择文件并确认账号。');
   const password = el('pass').value;
   el('pass').value = '';
-  const data = await post({action:'login',index:item.index,revision:item.revision,account:el('account').value.trim(),password});
+  const data = await post({action:'login',save_password:el('savePassword').checked,index:item.index,revision:item.revision,account:el('account').value.trim(),password});
 
   finish(data);
 });
